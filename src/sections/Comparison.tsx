@@ -1,12 +1,11 @@
 import { Check, Dash } from '@/components/Check'
 import { Reveal, Section, SectionHeader } from '@/components/Section'
-import { comparisonRows, plans, type FeatureAvailability, type Plan } from '@/data/plans'
+import { comparisonRows, plans, stageMeta, type FeatureAvailability, type Plan } from '@/data/plans'
 import { cn } from '@/lib/cn'
 
-/** Precio del plan o "Próximamente" cuando todavía no se contrata. */
+/** Etapa del nivel: durante el piloto no hay precios públicos. */
 function planLabel(plan: Plan): string {
-  if (plan.status === 'proximamente' || plan.price === null) return 'Próximamente'
-  return `$${plan.price.toLocaleString('es-MX')} / mes`
+  return stageMeta[plan.stage].label
 }
 
 /** Representa el estado de una característica: incluida, no incluida o con matiz. */
@@ -62,7 +61,7 @@ export function Comparison() {
                       plan.highlighted && 'bg-brand-50 text-brand-800',
                     )}
                   >
-                    {plan.name.replace('Plan ', '')}
+                    {plan.name}
                     <span className="mt-0.5 block text-xs font-medium text-ink-muted">
                       {planLabel(plan)}
                     </span>
@@ -109,7 +108,7 @@ export function Comparison() {
                 )}
               >
                 <h3 className="font-bold tracking-tight">{plan.name}</h3>
-                <p className="whitespace-nowrap text-sm font-semibold text-ink-soft">
+                <p className="text-right text-xs font-semibold uppercase tracking-wide text-ink-muted">
                   {planLabel(plan)}
                 </p>
               </header>

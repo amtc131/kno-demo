@@ -24,8 +24,9 @@ export const navLinks = [
   { label: 'Inicio', href: '#inicio' },
   { label: 'Cómo funciona', href: '#como-funciona' },
   { label: 'Servicios', href: '#servicios' },
-  { label: 'Planes', href: '#planes' },
+  { label: 'Qué incluye', href: '#planes' },
   { label: 'Demo', href: '#demo' },
+  { label: 'Piloto', href: '#piloto' },
 ] as const
 
 export const barberDemoPath = '/demo/barberia'
@@ -33,8 +34,9 @@ export const barberDemoPath = '/demo/barberia'
 export const footerLinks = [
   { label: 'Inicio', href: '/#inicio' },
   { label: 'Servicios', href: '/#servicios' },
-  { label: 'Planes', href: '/#planes' },
+  { label: 'Qué incluye', href: '/#planes' },
   { label: 'Demo', href: '/#demo' },
+  { label: 'Piloto', href: '/#piloto' },
   { label: 'Contacto', href: '/#contacto' },
   { label: 'Privacidad', href: '/#privacidad' },
 ] as const

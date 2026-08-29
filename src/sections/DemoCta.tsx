@@ -27,8 +27,8 @@ export function DemoCta() {
               </h2>
 
               <p className="mt-4 max-w-xl leading-relaxed text-ink-soft">
-                Explora una demostración interactiva de cómo estas herramientas pueden funcionar en
-                un negocio real.
+                Conoce cómo KNO puede ayudar a un negocio real: página pública, asistente, agenda,
+                publicaciones y panel, todo en una demostración que puedes recorrer.
               </p>
 
               <div className="mt-8">
@@ -36,13 +36,14 @@ export function DemoCta() {
                   to={barberDemoPath}
                   className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-brand-500 px-6 text-base font-semibold text-surface shadow-soft transition duration-200 hover:bg-brand-600 hover:shadow-lift active:scale-[.98] sm:w-auto"
                 >
-                  Ver demo de barbería
+                  💈 Ver demostración
                   <span aria-hidden="true">→</span>
                 </Link>
               </div>
 
               <p className="mt-4 text-sm text-ink-muted">
-                Datos de ejemplo. No se guarda nada ni se envía a ningún lado.
+                La barbería es el primer negocio con el que estamos validando KNO. Datos de ejemplo:
+                no se guarda nada ni se envía a ningún lado.
               </p>
             </div>
 

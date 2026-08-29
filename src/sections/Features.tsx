@@ -9,7 +9,7 @@ export function ServicesSection() {
       <SectionHeader
         eyebrow="Servicios"
         title="Todo lo que necesitas para llevar tu negocio al siguiente nivel."
-        subtitle="Elige solo lo que te sirva hoy. El sistema crece cuando tu negocio crece."
+        subtitle="Elige solo lo que te sirva hoy. Lo que aparece como próximamente todavía está en desarrollo: no lo ofrecemos como algo disponible."
       />
 
       <ul className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

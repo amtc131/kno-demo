@@ -4,6 +4,8 @@ export interface Item {
   icon: string
   title: string
   description: string
+  /** Marca lo que todavía no existe en KNO, para no prometerlo como disponible. */
+  soon?: boolean
 }
 
 export const problems: Item[] = [
@@ -61,11 +63,18 @@ export const services: Item[] = [
   },
   { icon: '📅', title: 'Agenda', description: 'Organiza tus citas y horarios.' },
   { icon: '👥', title: 'Clientes', description: 'Ten la información de tus clientes organizada.' },
-  { icon: '📸', title: 'Redes sociales', description: 'Convierte tus fotos y promociones en contenido.' },
+  {
+    icon: '📸',
+    title: 'Redes sociales',
+    description:
+      'KNO prepara la publicación; la conexión automática con redes todavía está en desarrollo.',
+    soon: true,
+  },
   {
     icon: '🔔',
     title: 'Recordatorios',
-    description: 'Reduce citas olvidadas y ayuda a recuperar clientes.',
+    description: 'Reducir citas olvidadas y ayudar a recuperar clientes. Todavía no está listo.',
+    soon: true,
   },
   { icon: '📊', title: 'Reportes', description: 'Conoce mejor cómo funciona tu negocio.' },
 ]
@@ -109,19 +118,24 @@ export const faqs: Faq[] = [
       'No necesariamente. Podemos ayudarte a establecer tu presencia digital desde cero, o trabajar con las cuentas que ya usas.',
   },
   {
-    question: '¿La IA publica automáticamente?',
+    question: '¿La IA publica automáticamente en redes sociales?',
     answer:
-      'Depende de la integración disponible y del plan. El negocio mantiene el control y puede aprobar el contenido antes de publicarlo. Cuando una red social no permite la conexión automática, te entregamos la publicación lista para subirla en dos toques.',
+      'Todavía no. Hoy KNO prepara la publicación y tú la apruebas antes de usarla; la conexión automática con Facebook e Instagram es una de las cosas que estamos construyendo. Mientras tanto, te entregamos el contenido listo para subirlo en dos toques.',
   },
   {
-    question: '¿Puedo cancelar?',
+    question: '¿Qué significa que KNO esté en etapa piloto?',
     answer:
-      'Sí. El servicio es mes con mes y puedes cancelar cuando quieras avisando antes de tu siguiente fecha de cobro. La configuración inicial es un pago único y no se cobra de nuevo.',
+      'Que la plataforma ya funciona, pero todavía la estamos probando con negocios reales para descubrir qué herramientas ayudan de verdad. Durante esta etapa algunos negocios pueden usar KNO sin costo a cambio de compartir su experiencia.',
+  },
+  {
+    question: '¿Cuánto cuesta?',
+    answer:
+      'Durante el piloto no hay ningún costo ni contratación. Cuando KNO esté listo para abrirse al público definiremos precios, y lo hablaremos antes con los negocios que hayan participado.',
   },
   {
     question: '¿Puedo agregar más funciones después?',
     answer:
-      'Sí. El sistema puede crecer junto con el negocio. Puedes empezar con el Plan Presencia y subir de plan cuando lo necesites, conservando tu información.',
+      'Sí. KNO crece junto con el negocio: puedes empezar solo con tu presencia en internet y sumar agenda, clientes o contenido cuando lo necesites, conservando tu información.',
   },
 ]
 

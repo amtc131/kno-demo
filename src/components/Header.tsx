@@ -70,7 +70,7 @@ export function Header() {
           </nav>
 
           <div className="hidden lg:block">
-            <Button onClick={handleDemo}>Solicitar demostración</Button>
+            <Button onClick={handleDemo}>Quiero probar KNO</Button>
           </div>
 
           <button
@@ -121,7 +121,7 @@ export function Header() {
                 <span aria-hidden="true">→</span>
               </Link>
               <Button size="lg" onClick={handleDemo}>
-                Solicitar demostración
+                Quiero probar KNO
               </Button>
               <LinkButton
                 href="#contacto"

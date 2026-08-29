@@ -10,6 +10,7 @@ import { DemoCta } from '@/sections/DemoCta'
 import { FAQ } from '@/sections/FAQ'
 import { ServicesSection } from '@/sections/Features'
 import { Hero } from '@/sections/Hero'
+import { BuiltWithBusinesses, PilotProgram } from '@/sections/Pilot'
 import { NoTechNeeded } from '@/sections/NoTechNeeded'
 import { Pricing } from '@/sections/Pricing'
 import { ProblemSection } from '@/sections/ProblemSection'
@@ -36,9 +37,11 @@ export default function LandingPage() {
         <WhatsAppDemo />
         <AIDemo />
         <BarberDemo />
+        <BuiltWithBusinesses />
         <ServicesSection />
         <Pricing />
         <Comparison />
+        <PilotProgram />
         <NoTechNeeded />
         <FAQ />
         <Contact />

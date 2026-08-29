@@ -1,106 +1,101 @@
 export type PlanId = 'presencia' | 'negocio' | 'pro'
 
-/** Un plan «proximamente» se muestra en la página pero todavía no se puede contratar. */
-export type PlanStatus = 'disponible' | 'proximamente'
+/**
+ * Etapa real de cada nivel. KNO está en validación: nada de esto se
+ * comercializa todavía, así que la etapa sustituye al precio.
+ */
+export type PlanStage = 'disponible' | 'piloto' | 'proximamente'
 
 export interface Plan {
   id: PlanId
   name: string
-  status: PlanStatus
-  /** null en los planes que todavía no tienen precio público. */
-  price: number | null
-  currency: string
-  period: string
+  stage: PlanStage
+  /** Frase corta que resume el nivel. */
+  tagline: string
+  /** Qué resuelve este nivel, en una frase. */
   pitch: string
   features: string[]
-  /** null cuando el plan aún no se contrata. */
-  setupFee: string | null
   ctaLabel: string
-  /** 'demo' abre el formulario de contacto; 'info' solo muestra las próximas funciones. */
+  /** 'demo' abre el formulario del piloto; 'info' solo muestra las próximas funciones. */
   ctaAction: 'demo' | 'info'
   highlighted?: boolean
-  badge?: string
   /** Aviso extra que se muestra bajo las características. */
   note?: string
 }
 
-/** Fuente única de verdad de precios: la usan Pricing, Comparison y el formulario. */
+/** Etiqueta visible de cada etapa. La usan las tarjetas y la comparativa. */
+export const stageMeta: Record<PlanStage, { label: string; tone: 'success' | 'warning' | 'accent' }> = {
+  disponible: { label: 'Disponible', tone: 'success' },
+  piloto: { label: 'En desarrollo · Piloto', tone: 'warning' },
+  proximamente: { label: 'Próximamente', tone: 'accent' },
+}
+
+/**
+ * Los tres niveles de KNO. Son capacidades, no paquetes a la venta: durante la
+ * etapa piloto no hay precios públicos ni contratación.
+ */
 export const plans: Plan[] = [
   {
     id: 'presencia',
-    name: 'Plan Presencia',
-    status: 'disponible',
-    price: 299,
-    currency: 'MXN',
-    period: '/ mes',
-    pitch: 'Para comenzar.',
+    name: 'Presencia',
+    stage: 'disponible',
+    tagline: 'Tu negocio en internet.',
+    pitch:
+      'Una presencia profesional para que tus clientes encuentren fácilmente tu negocio, servicios, horarios y formas de contacto.',
     features: [
-      'Página web profesional',
+      'Página web',
       'Servicios y precios',
       'Horarios',
       'Ubicación',
-      'Galería de fotos',
-      'Botón de WhatsApp',
-      'Hosting',
-      'Mantenimiento básico',
+      'Galería',
+      'WhatsApp',
     ],
-    setupFee: '$1,000 MXN',
-    ctaLabel: 'Comenzar',
+    ctaLabel: 'Quiero probar KNO',
     ctaAction: 'demo',
   },
   {
     id: 'negocio',
-    name: 'Plan Negocio',
-    status: 'disponible',
-    price: 599,
-    currency: 'MXN',
-    period: '/ mes',
-    pitch: 'Para negocios que quieren organizar mejor su atención.',
+    name: 'Negocio',
+    stage: 'piloto',
+    tagline: 'Organiza tu negocio desde un solo lugar.',
+    pitch:
+      'Administra clientes, citas y contenido mientras KNO te ayuda con tareas del día a día.',
     features: [
-      'Todo lo del Plan Presencia',
-      'Asistente con IA',
-      'Agenda/citas',
+      'Agenda',
       'Clientes',
+      'Registro de citas',
       'Clientes sin cita',
-      'Generación de publicaciones con IA',
+      'Asistencia con IA',
+      'Generación de publicaciones',
       'Panel de administración',
       'Reportes básicos',
     ],
-    setupFee: '$2,000 MXN',
-    ctaLabel: 'Solicitar demostración',
+    ctaLabel: 'Quiero probar KNO',
     ctaAction: 'demo',
     highlighted: true,
-    badge: '⭐ Más popular',
+    note: 'Es lo que estamos probando ahora mismo con negocios reales. Puedes recorrerlo completo en la demostración.',
   },
   {
     id: 'pro',
-    name: 'Plan Pro',
-    status: 'proximamente',
-    // Sin precio ni configuración inicial: todavía no se contrata.
-    price: null,
-    currency: 'MXN',
-    period: '',
-    pitch: 'Para negocios que quieren mayor automatización.',
+    name: 'Automatización',
+    stage: 'proximamente',
+    tagline: 'Automatiza tareas repetitivas.',
+    pitch:
+      'El siguiente paso de KNO es automatizar procesos para que el negocio pueda ahorrar tiempo y dar mejor atención a sus clientes.',
     features: [
-      'Todo lo del Plan Negocio',
-      'Automatizaciones avanzadas',
+      'Recordatorios',
       'Recuperación de clientes',
+      'Fidelización',
       'Promociones',
-      'Reportes avanzados',
+      'Automatizaciones',
       'Varios empleados',
-      'Inventario básico',
-      'Publicaciones programadas',
-      'Soporte prioritario',
+      'Reportes avanzados',
     ],
-    setupFee: null,
     ctaLabel: 'Conocer próximas funciones',
     ctaAction: 'info',
-    note: 'Estamos desarrollando nuevas herramientas para llevar la automatización de tu negocio al siguiente nivel.',
+    note: 'Todavía no existe: es la dirección hacia la que estamos construyendo KNO.',
   },
 ]
-
-/** Planes que hoy sí se pueden contratar. */
-export const availablePlans = plans.filter((plan) => plan.status === 'disponible')
 
 /** Estado de una característica dentro de la tabla comparativa. */
 export type FeatureAvailability = true | false | string
@@ -115,7 +110,7 @@ export interface ComparisonRow {
 export const comparisonRows: ComparisonRow[] = [
   { feature: 'Página web', presencia: true, negocio: true, pro: true },
   { feature: 'WhatsApp', presencia: 'Botón directo', negocio: true, pro: true },
-  { feature: 'IA', presencia: false, negocio: true, pro: 'Avanzada' },
+  { feature: 'Asistencia con IA', presencia: false, negocio: true, pro: 'Avanzada' },
   { feature: 'Citas', presencia: false, negocio: true, pro: true },
   { feature: 'Clientes sin cita', presencia: false, negocio: true, pro: true },
   { feature: 'Clientes', presencia: false, negocio: true, pro: true },
@@ -124,8 +119,6 @@ export const comparisonRows: ComparisonRow[] = [
   { feature: 'Redes sociales', presencia: false, negocio: false, pro: 'Programación' },
   { feature: 'Reportes', presencia: false, negocio: 'Básicos', pro: 'Avanzados' },
   { feature: 'Automatizaciones', presencia: false, negocio: false, pro: true },
-  { feature: 'Inventario', presencia: false, negocio: false, pro: 'Básico' },
+  { feature: 'Fidelización', presencia: false, negocio: false, pro: true },
   { feature: 'Varios empleados', presencia: false, negocio: false, pro: true },
 ]
-
-export const formatPrice = (price: number): string => `$${price.toLocaleString('es-MX')}`

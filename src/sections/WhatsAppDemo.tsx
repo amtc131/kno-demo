@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/Button'
 import { ChatBubble, TypingBubble } from '@/components/ChatBubble'
 import { Modal } from '@/components/Modal'
+import { Badge } from '@/components/ui/Badge'
 import { PhoneFrame } from '@/components/PhoneFrame'
 import { Reveal, Section, SectionHeader } from '@/components/Section'
 import { chatFull, chatPreview } from '@/data/demo'
@@ -81,7 +82,7 @@ export function WhatsAppDemo() {
 
           <div className="mt-6 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
             <Button size="lg" onClick={() => setModalOpen(true)} className="w-full sm:w-auto">
-              Ver demostración
+              Ver conversación completa
             </Button>
             <Button
               variant="secondary"
@@ -109,7 +110,8 @@ export function WhatsAppDemo() {
             {
               icon: '🔔',
               title: 'Recordatorio automático',
-              text: 'Antes de la cita se envía un recordatorio, para que menos clientes falten.',
+              text: 'Enviar un recordatorio antes de la cita para que menos clientes falten.',
+              soon: true,
             },
             {
               icon: '✋',
@@ -126,7 +128,10 @@ export function WhatsAppDemo() {
                   {item.icon}
                 </span>
                 <div className="min-w-0">
-                  <h3 className="font-bold tracking-tight">{item.title}</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-bold tracking-tight">{item.title}</h3>
+                    {item.soon && <Badge tone="accent">🔒 Próximamente</Badge>}
+                  </div>
                   <p className="mt-1 text-sm leading-relaxed text-ink-soft">{item.text}</p>
                 </div>
               </article>
@@ -134,8 +139,9 @@ export function WhatsAppDemo() {
           ))}
 
           <p className="rounded-xl border border-warn-500/30 bg-warn-50 px-4 py-3 text-xs leading-relaxed text-warn-500">
-            <strong>Demostración.</strong> La conexión con WhatsApp depende de la disponibilidad y
-            los requisitos de la plataforma, y se habilita durante la configuración de tu cuenta.
+            <strong>Simulación.</strong> La atención automática por WhatsApp todavía no está
+            disponible: depende de los requisitos de la plataforma y es parte de lo que estamos
+            construyendo durante la etapa piloto.
           </p>
         </div>
       </div>

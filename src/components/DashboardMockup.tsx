@@ -69,13 +69,13 @@ export function DashboardMockup() {
               <h4 className="text-sm font-bold text-brand-900">Asistente</h4>
             </div>
             <p className="mt-2 text-sm leading-relaxed text-brand-900/80">
-              «Tienes 4 clientes que podrían regresar esta semana.»
+              «Tienes 2 citas por confirmar para hoy.»
             </p>
             <button
               type="button"
               className="mt-3 inline-flex min-h-[40px] items-center rounded-lg bg-brand-500 px-4 text-sm font-semibold text-surface transition hover:bg-brand-600"
             >
-              Ver recomendación
+              Ver agenda
             </button>
           </div>
 

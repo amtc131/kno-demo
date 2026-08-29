@@ -20,7 +20,7 @@ export function BarberDemo() {
       <SectionHeader
         eyebrow="Ejemplo real"
         title="Mira cómo funcionaría para una barbería."
-        subtitle="Esta es la página que tendría un negocio con el Plan Presencia. La tuya llevaría tus servicios, tus precios y tus fotos."
+        subtitle="Así se ve el nivel Presencia funcionando en un negocio. La barbería es el primer caso con el que estamos validando KNO; tu página llevaría tus servicios, tus precios y tus fotos."
       />
 
       <Reveal className="mt-12">

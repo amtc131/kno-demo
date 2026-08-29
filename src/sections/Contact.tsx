@@ -3,7 +3,7 @@ import { Button, LinkButton } from '@/components/Button'
 import { WhatsAppIcon } from '@/components/icons'
 import { Reveal, Section } from '@/components/Section'
 import { businessTypes } from '@/data/content'
-import { availablePlans, type PlanId } from '@/data/plans'
+import { plans, type PlanId } from '@/data/plans'
 import { DEMO_REQUEST_EVENT, type DemoRequestDetail } from '@/lib/demoRequest'
 import { fieldClass, labelClass } from '@/lib/formStyles'
 import { site, whatsappLink } from '@/lib/site'
@@ -40,7 +40,7 @@ export function Contact() {
   const [values, setValues] = useState<FormValues>(emptyForm)
   const [sent, setSent] = useState(false)
 
-  // Los botones "Solicitar demostración" de toda la página avisan por este evento
+  // Los botones "Quiero probar KNO" de toda la página avisan por este evento
   // y, si venían de una tarjeta de plan, lo dejan preseleccionado.
   useEffect(() => {
     const onRequest = (event: Event) => {
@@ -72,13 +72,15 @@ export function Contact() {
           <div className="grid gap-10 lg:grid-cols-2 lg:gap-14">
             {/* CTA final */}
             <div className="lg:pt-4">
-              <p className="eyebrow">Demostración</p>
+              <p className="eyebrow border-warn-500/30 bg-warn-500/10 text-warn-500">
+                🚀 Programa piloto
+              </p>
               <h2 className="mt-5 text-balance text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">
-                ¿Quieres ver cómo funcionaría para tu negocio?
+                ¿Quieres probar KNO en tu negocio?
               </h2>
               <p className="mt-4 max-w-lg leading-relaxed text-ink-soft">
-                Te mostramos una demostración adaptada a tu negocio: con tus servicios, tus precios
-                y tus horarios. Sin compromiso.
+                Cuéntanos cómo trabajas y lo vemos juntos: configuramos KNO con tus servicios, tus
+                horarios y tus datos reales. Sin compromiso.
               </p>
 
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
@@ -87,7 +89,7 @@ export function Contact() {
                   onClick={() => document.getElementById('nombre')?.focus()}
                   className="w-full sm:w-auto"
                 >
-                  Solicitar demostración
+                  Quiero probar KNO
                 </Button>
                 <LinkButton
                   href={whatsappLink()}
@@ -103,8 +105,8 @@ export function Contact() {
 
               <ul className="mt-8 space-y-2 text-sm text-ink-soft">
                 <li>· Te respondemos el mismo día.</li>
-                <li>· La demostración es gratuita.</li>
-                <li>· Sin permanencia ni contratos largos.</li>
+                <li>· Durante el piloto no hay ningún costo.</li>
+                <li>· Sin permanencia ni compromisos.</li>
               </ul>
             </div>
 
@@ -216,7 +218,7 @@ export function Contact() {
                   </div>
 
                   <div>
-                    <Label htmlFor="plan">Plan de interés (opcional)</Label>
+                    <Label htmlFor="plan">¿Qué te interesa? (opcional)</Label>
                     <select
                       id="plan"
                       name="plan"
@@ -225,10 +227,10 @@ export function Contact() {
                       className={fieldClass}
                     >
                       <option value="">Todavía no lo sé</option>
-                      {/* Solo planes contratables: el Plan Pro está en desarrollo. */}
-                      {availablePlans.map((plan) => (
+                      {/* Interés, no contratación: durante el piloto no se vende ningún nivel. */}
+                      {plans.map((plan) => (
                         <option key={plan.id} value={plan.id}>
-                          {plan.name} — ${(plan.price ?? 0).toLocaleString('es-MX')} / mes
+                          {plan.name}
                         </option>
                       ))}
                     </select>
@@ -248,7 +250,7 @@ export function Contact() {
                   </div>
 
                   <Button type="submit" size="lg" className="w-full">
-                    Solicitar demostración
+                    Quiero probar KNO
                   </Button>
 
                   <p className="text-center text-xs leading-relaxed text-ink-muted">
