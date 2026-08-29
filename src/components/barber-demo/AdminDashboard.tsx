@@ -58,7 +58,7 @@ export function AdminDashboard() {
         />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="panel p-5">
           <header className="flex items-center justify-between gap-3">
             <h3 className="font-bold tracking-tight">Próximas citas</h3>
@@ -82,7 +82,7 @@ export function AdminDashboard() {
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">
                     {entry.customer}
                   </span>
-                  <span className="truncate text-sm text-ink-muted">
+                  <span className="min-w-0 shrink truncate text-sm text-ink-muted">
                     {serviceById(entry.serviceId).name}
                   </span>
                 </li>

@@ -68,7 +68,7 @@ export function Reports() {
         </ul>
       </section>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="panel p-5">
           <h3 className="font-bold tracking-tight">Cómo llegaron</h3>
           <ul className="mt-4 space-y-3">
@@ -111,7 +111,7 @@ export function Reports() {
                 <li key={entry.id} className="flex items-center gap-3 py-2.5 text-sm">
                   <span className="w-12 flex-shrink-0 font-bold tabular-nums">{entry.time}</span>
                   <span className="min-w-0 flex-1 truncate font-medium">{entry.customer}</span>
-                  <span className="truncate text-ink-muted">
+                  <span className="min-w-0 shrink truncate text-ink-muted">
                     {serviceById(entry.serviceId).name}
                   </span>
                 </li>

@@ -302,7 +302,7 @@ export function PostGenerator({ onGoPublic }: PostGeneratorProps) {
               </div>
 
               {stage === 'editando' && (
-                <div className="mt-4 grid grid-cols-2 gap-2">
+                <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <Button variant="secondary" onClick={() => setStage('listo')}>
                     Cancelar
                   </Button>
@@ -311,7 +311,7 @@ export function PostGenerator({ onGoPublic }: PostGeneratorProps) {
               )}
 
               {stage === 'listo' && (
-                <div className="mt-4 grid grid-cols-3 gap-2">
+                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
                   <Button variant="secondary" onClick={startEditing} className="px-2 text-xs">
                     ✏️ Editar
                   </Button>
@@ -322,7 +322,7 @@ export function PostGenerator({ onGoPublic }: PostGeneratorProps) {
                   >
                     🔄 Regenerar
                   </Button>
-                  <Button onClick={approve} className="px-2 text-xs">
+                  <Button onClick={approve} className="col-span-2 px-2 text-xs sm:col-span-1">
                     ✅ Aprobar
                   </Button>
                 </div>

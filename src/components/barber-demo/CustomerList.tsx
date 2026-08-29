@@ -13,15 +13,18 @@ function HistoryModal({ customer, onClose }: { customer: Customer | null; onClos
     >
       {customer && (
         <div className="p-5 sm:p-6">
-          <dl className="grid grid-cols-3 gap-2 text-center">
+          <dl className="grid grid-cols-1 gap-2 text-center sm:grid-cols-3">
             {[
               { label: 'Visitas', value: String(customer.visits) },
               { label: 'Última visita', value: customer.lastVisit },
               { label: 'Habitual', value: customer.usualService },
             ].map((item) => (
-              <div key={item.label} className="rounded-xl bg-surface-soft px-2 py-2.5">
-                <dt className="text-[11px] leading-tight text-ink-muted">{item.label}</dt>
-                <dd className="mt-1 text-sm font-bold leading-tight">{item.value}</dd>
+              <div
+                key={item.label}
+                className="flex items-center justify-between gap-3 rounded-xl bg-surface-soft px-3 py-2.5 text-left sm:flex-col sm:justify-center sm:gap-0 sm:px-2 sm:text-center"
+              >
+                <dt className="text-xs leading-tight text-ink-muted sm:text-[11px]">{item.label}</dt>
+                <dd className="text-sm font-bold leading-tight sm:mt-1">{item.value}</dd>
               </div>
             ))}
           </dl>

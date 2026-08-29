@@ -95,7 +95,7 @@ export function Header() {
       {menuOpen && (
         <div
           id="menu-movil"
-          className="animate-fade-up border-t border-line bg-surface-panel lg:hidden"
+          className="animate-fade-up max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-line bg-surface-panel lg:hidden"
         >
           <nav aria-label="Navegación móvil" className="container-page py-4">
             <ul className="flex flex-col gap-1">

@@ -94,7 +94,7 @@ export function AppShell({ active, onChange, children }: AppShellProps) {
             aria-expanded={menuOpen}
             aria-controls="demo-menu"
             aria-label={menuOpen ? 'Cerrar menú' : 'Abrir menú'}
-            className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg border border-line text-ink transition hover:bg-surface-sunken lg:hidden"
+            className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg border border-line text-ink transition hover:bg-surface-sunken lg:hidden"
           >
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" aria-hidden="true">
               <path
@@ -121,7 +121,7 @@ export function AppShell({ active, onChange, children }: AppShellProps) {
           <button
             type="button"
             aria-label="Notificaciones"
-            className="relative flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg text-ink-soft transition hover:bg-surface-sunken"
+            className="relative flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg text-ink-soft transition hover:bg-surface-sunken sm:h-10 sm:w-10"
           >
             <span aria-hidden="true" className="text-base">
               🔔

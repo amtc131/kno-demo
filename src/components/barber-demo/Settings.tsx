@@ -17,7 +17,7 @@ function Row({ label, value }: { label: string; value: string }) {
 export function Settings() {
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="panel p-5">
           <h3 className="font-bold tracking-tight">Datos del negocio</h3>
           <dl className="mt-3 divide-y divide-line-soft">

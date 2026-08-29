@@ -131,7 +131,7 @@ export function Agenda() {
               onClick={() => setFilter(item.id)}
               aria-pressed={filter === item.id}
               className={cn(
-                'min-h-[40px] whitespace-nowrap rounded-full border px-4 text-sm font-semibold transition',
+                'min-h-[44px] whitespace-nowrap rounded-full border px-4 text-sm font-semibold transition sm:min-h-[40px]',
                 filter === item.id
                   ? 'border-brand-600 bg-brand-500 text-surface'
                   : 'border-line-strong bg-surface-panel text-ink-soft hover:border-brand-300 hover:text-brand-700',

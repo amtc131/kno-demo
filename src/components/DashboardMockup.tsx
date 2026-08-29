@@ -38,7 +38,7 @@ export function DashboardMockup() {
       {/* Halo suave detrás del panel para separarlo del fondo. */}
       <div
         aria-hidden="true"
-        className="absolute -inset-6 -z-10 rounded-[2.5rem] bg-gradient-to-br from-brand-100/70 via-brand-50/40 to-transparent blur-2xl"
+        className="absolute inset-x-0 -inset-y-6 -z-10 rounded-[2.5rem] sm:-inset-x-6 bg-gradient-to-br from-brand-100/70 via-brand-50/40 to-transparent blur-2xl"
       />
 
       <div className="card overflow-hidden shadow-lift">

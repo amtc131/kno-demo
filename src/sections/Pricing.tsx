@@ -135,9 +135,9 @@ export function Pricing() {
         subtitle="Precios en pesos mexicanos, mes con mes. Puedes empezar con lo básico y crecer después."
       />
 
-      <div className="mt-14 grid gap-5 lg:grid-cols-3">
+      <div className="mt-14 grid grid-cols-1 gap-5 lg:grid-cols-3">
         {plans.map((plan, index) => (
-          <Reveal key={plan.id} delay={index * 80} className="h-full">
+          <Reveal key={plan.id} delay={index * 80} className="h-full min-w-0">
             <PlanCard plan={plan} onShowUpcoming={setUpcoming} />
           </Reveal>
         ))}

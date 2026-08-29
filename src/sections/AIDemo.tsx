@@ -166,7 +166,7 @@ export function AIDemo() {
                 </button>
               </div>
             ) : (
-              <div className="mt-4 grid grid-cols-3 gap-2">
+              <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
                 <Button variant="secondary" disabled={stage === 'generando'} className="px-2 text-xs">
                   Editar
                 </Button>
@@ -181,7 +181,7 @@ export function AIDemo() {
                 <Button
                   onClick={() => setStage('aprobado')}
                   disabled={stage === 'generando'}
-                  className="px-2 text-xs"
+                  className="col-span-2 px-2 text-xs sm:col-span-1"
                 >
                   Aprobar
                 </Button>

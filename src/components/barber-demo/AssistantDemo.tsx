@@ -148,7 +148,7 @@ export function AssistantDemo() {
 
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] lg:gap-12">
-      <div>
+      <div className="min-w-0">
         <PhoneFrame title={barber.name} subtitle="en línea">
           <div ref={scrollRef} className="scrollbar-slim h-[420px] overflow-y-auto">
             <div className="flex flex-col gap-2 p-3">
@@ -230,13 +230,13 @@ export function AssistantDemo() {
               value={input}
               onChange={(event) => setInput(event.target.value)}
               placeholder="Escribe una pregunta…"
-              className="min-h-[40px] flex-1 rounded-full border-0 bg-surface-panel px-4 text-sm outline-none placeholder:text-ink-muted"
+              className="min-h-[44px] w-full min-w-0 flex-1 rounded-full border-0 bg-surface-panel px-4 text-sm outline-none placeholder:text-ink-muted sm:min-h-[40px]"
             />
             <button
               type="submit"
               disabled={!input.trim() || typing}
               aria-label="Enviar pregunta"
-              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-brand-500 text-surface transition duration-150 hover:bg-brand-600 disabled:opacity-40"
+              className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg bg-brand-500 text-surface transition duration-150 hover:bg-brand-600 disabled:opacity-40 sm:h-10 sm:w-10"
             >
               <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
                 <path d="M3 20.5L21 12 3 3.5 3 10l12 2-12 2z" />
@@ -265,7 +265,7 @@ export function AssistantDemo() {
                 type="button"
                 onClick={() => ask(suggestion)}
                 disabled={typing}
-                className="min-h-[40px] rounded-full border border-line-strong bg-surface-panel px-4 text-sm font-medium text-ink-soft transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50"
+                className="min-h-[44px] rounded-full border border-line-strong bg-surface-panel px-4 text-sm font-medium text-ink-soft transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50 sm:min-h-[40px]"
               >
                 {suggestion}
               </button>
