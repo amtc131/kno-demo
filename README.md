@@ -1,0 +1,267 @@
+# KNO — Automatización inteligente para negocios
+
+Página comercial (demo) de **KNO**: plataforma de asistencia y automatización para
+negocios locales. _"Tu negocio, más fácil."_
+
+Esta versión es **solo frontend**. Las funciones que se muestran son demostraciones visuales:
+no hay backend, chatbot real, ni integración con WhatsApp, Facebook, Instagram o pagos.
+
+## Cómo correrla
+
+```bash
+npm install
+npm run dev      # http://localhost:5173
+npm run build    # revisa tipos y genera dist/
+npm run preview  # sirve dist/ para revisarlo antes de publicar
+```
+
+## Stack
+
+Vite + React 18 + TypeScript + Tailwind CSS 3. Sin dependencias de UI externas: los iconos son
+SVG en línea y las animaciones son CSS, así que la página carga rápido (~73 kB gzip de JS,
+landing y demo incluidas).
+
+> **Nota sobre Next.js:** el proyecto se armó con Vite porque el Node instalado es 18.16.1 y
+> Next.js 14/15 exige Node ≥ 18.17. Los componentes no dependen del framework, así que migrar
+> a Next.js más adelante es mover archivos y agregar `'use client'` a los que usan estado.
+
+## Qué se edita y dónde
+
+Todo el contenido vive en objetos, separado de la presentación:
+
+| Archivo | Qué contiene |
+| --- | --- |
+| `src/lib/site.ts` | Nombre, **número de WhatsApp**, correo, enlaces de navegación |
+| `src/data/plans.ts` | Planes, precios, características y tabla comparativa |
+| `src/data/content.ts` | Problemas, soluciones, servicios, pasos, preguntas frecuentes |
+| `src/data/demo.ts` | Conversaciones del chat, publicaciones de IA, datos de la barbería |
+| `src/data/barberDemoData.ts` | Todo el contenido de la demo interactiva de barbería |
+
+**Antes de mostrarla a un cliente:** cambia `site.whatsapp` en `src/lib/site.ts` por el número
+real (formato internacional, sin espacios ni signos, p. ej. `5215512345678`).
+
+Los precios se leen de `plans.ts` en las tres secciones que los muestran (tarjetas, tabla
+comparativa y selector del formulario), así que cambiarlos en un solo lugar los actualiza en
+toda la página.
+
+## Estructura
+
+```
+src/
+  components/   Header, Footer, Button, Modal, Section, tarjetas, mockups
+    barber-demo/  Componentes de la demo interactiva
+  sections/     Una sección de la página por archivo
+  data/         Contenido editable
+  hooks/        useInView, useCountUp, useChatPlayback, useScrolled, useLockBodyScroll
+  routes/       LandingPage y BarberDemoPage
+  lib/          Configuración del sitio, router, utilidades, puente de "Solicitar demostración"
+```
+
+## Qué es demostración y qué no
+
+Estas partes son mockups y están marcadas como tales en la propia página:
+
+- La conversación de WhatsApp se reproduce con un guion fijo (`src/data/demo.ts`).
+- La publicación con IA está escrita de antemano; "Regenerar" alterna entre dos versiones.
+- El formulario valida los campos y muestra confirmación, pero **no envía nada a ningún lado**.
+- El panel de administración del hero y el mini sitio de la barbería son ilustrativos.
+
+La página evita prometer integraciones que todavía no existen: donde aplica, indica que la
+conexión con WhatsApp, Facebook o Instagram depende de la disponibilidad de cada plataforma.
+
+## Cuando haya backend
+
+El código está preparado para crecer sin reescribirse:
+
+- **Formulario:** `handleSubmit` en `src/sections/Contact.tsx` tiene el `TODO` donde va la
+  llamada a la API. La forma de los datos ya está en la interfaz `FormValues`.
+- **Botones "Solicitar demostración":** todos pasan por `requestDemo()` en
+  `src/lib/demoRequest.ts`, que además preselecciona el plan. Un solo lugar para cambiar
+  el comportamiento (abrir un modal, enviar a un CRM, etc.).
+- **Fotos reales:** `src/components/PhotoPlaceholder.tsx` es el único lugar con imágenes
+  simuladas; se reemplaza por `<img>` sin tocar las secciones.
+- **Login, dashboard, multiempresa, citas, CRM, pagos:** no están implementados. Las secciones
+  son independientes entre sí, así que se pueden mover a rutas cuando se agregue un router.
+
+## Accesibilidad y responsive
+
+- Enlace "Ir al contenido", foco visible, encabezados jerárquicos y `aria` en menú, modal,
+  acordeón y tabla comparativa (cada icono tiene su equivalente en texto).
+- Los botones principales miden al menos 44 px de alto.
+- La tabla comparativa se convierte en tarjetas por plan en móvil.
+- Se respeta `prefers-reduced-motion`: sin animaciones para quien las desactiva.
+
+---
+
+## Demo interactiva de barbería
+
+Ruta: **`/demo/barberia`** (`npm run dev` → http://localhost:5173/demo/barberia)
+
+Se llega desde la landing por tres lados: el enlace **Ver demo** del header, el botón
+**Ver demo** de la sección "Mira cómo funcionaría para una barbería", y el footer.
+
+### Qué contiene (V1)
+
+Seis secciones, con pestañas para recorrerlas:
+
+1. **🌐 Negocio** — la página pública: hero, servicios con precio, galería, horarios, ubicación,
+   WhatsApp y CTA. Cada servicio abre la reserva con ese servicio ya elegido.
+2. **📅 Agenda** — el día completo, no solo reservas online: citas y clientes que llegaron sin
+   cita, con estados `PROGRAMADA`, `ESPERANDO`, `EN ATENCIÓN`, `ATENDIDA` y `CANCELADA`.
+   Los botones avanzan el estado (Ya llegó → Pasar a la silla → Terminar) y hay filtros por estado.
+   **+ Registrar atención** da de alta a quien está en el negocio ahora mismo.
+3. **👥 Clientes** — historial básico: teléfono, visitas, última visita y servicio habitual, con
+   **Ver historial** para las visitas anteriores.
+4. **🤖 Asistente** — chat con entrada de texto libre. Responde solo con datos del negocio.
+5. **📸 Publicaciones** — subes una foto y dices qué promocionar. Editar / Generar otra / Aprobar.
+6. **📊 Dashboard** — atendidos hoy, con cita, sin cita y ventas, más próximas citas y actividad
+   reciente.
+
+### Todo está conectado
+
+Agenda, Clientes y Dashboard comparten estado (`components/barber-demo/DemoState.tsx`). Registrar
+una atención —o reservar desde la página pública, o agendar desde el chat— añade la fila a la
+agenda, da de alta o suma una visita al cliente, escribe en la actividad reciente y mueve las
+cifras del dashboard. Nada está escrito a mano: los números salen de la agenda.
+
+El día de ejemplo cuadra a propósito: 14 atendidos (8 con cita + 6 sin cita) = 9 cortes + barba
+($150) y 5 cortes ($100) = **$1,850**.
+
+### El asistente no inventa
+
+`src/lib/assistantBrain.ts` reconoce la intención por palabras clave y responde **solo** con lo
+que hay en `barberDemoData.ts`: servicios, precios, horarios, ubicación y disponibilidad. Si no
+reconoce la pregunta contesta *«No tengo esa información disponible. Puedes contactar directamente
+con la barbería.»* en lugar de inventar. No hay ninguna API de IA conectada.
+
+### El teléfono nunca es obligatorio
+
+Ni al registrar una atención, ni al reservar, ni al agendar por el chat. Los clientes sin teléfono
+se muestran como «Sin teléfono registrado», sin errores.
+
+### Enrutamiento
+
+No se agregó `react-router`: dos rutas se resuelven con `src/lib/router.tsx` (~90 líneas sobre
+la History API, con `<Link>` accesible que respeta Ctrl/Cmd + clic). Si el proyecto crece a
+muchas rutas, ese archivo es el único punto a reemplazar.
+
+> **Al publicar:** las rutas son reales, así que el hosting debe devolver `index.html` para
+> cualquier ruta. Ya está incluido `public/_redirects` (Netlify y Cloudflare Pages). En Vercel
+> agrega un `vercel.json` con un rewrite `/(.*) → /index.html`; en Apache, un `.htaccess`.
+> Sin eso, entrar directo a `/demo/barberia` da 404.
+
+### Datos de la demo
+
+Todo sale de `src/data/barberDemoData.ts`: nombre del negocio, servicios, precios, horarios,
+ubicación, galería, clientes, agenda del día, historial, promoción y las variantes de
+publicación. Cambiar el nombre o los precios ahí los actualiza en las seis secciones.
+
+### Qué sigue siendo demostración
+
+Nada se guarda ni se envía: agenda, reservas, clientes, conversación y publicaciones viven
+en estado local de React y se pierden al recargar. No hay WhatsApp, Facebook, Instagram, IA,
+base de datos, login ni pagos conectados.
+
+### Publicaciones: del panel a la página pública
+
+Una publicación tiene `id`, imagen, título, contenido, fecha y estado:
+
+`BORRADOR` → `APROBADA` → `PUBLICADA`
+
+Se crea en **📸 Publicaciones** (subir foto → describir → generar → editar/regenerar → aprobar)
+y solo aparece en **📢 Promociones y novedades** de la página pública cuando se pulsa
+**📢 Publicar**. Las publicaciones viven en el mismo estado compartido que la agenda
+(`DemoState.tsx`), por eso el cambio se ve al instante al cambiar de pestaña.
+
+La demo arranca con 3 publicaciones publicadas y 1 en borrador, para que la página no salga
+vacía y se pueda enseñar el flujo completo desde el borrador.
+
+> En V1 **«Publicar» significa publicar en la página web del negocio**, no en Facebook ni
+> Instagram. Esas integraciones son trabajo futuro.
+
+### Plan Pro
+
+El Plan Pro sigue visible en la landing pero marcado como **Próximamente**: sin precio, sin
+configuración inicial y sin opción de contratar. Su botón solo abre un modal informativo con las
+funciones en desarrollo. El selector de plan del formulario de contacto usa `availablePlans`
+(`src/data/plans.ts`), así que el Pro no se puede elegir.
+
+---
+
+## Sistema visual
+
+Tema **oscuro** de producto SaaS técnico, con identidad propia. Todo sale de los primitivos
+compartidos, así que cambiarlos redecora la aplicación entera:
+
+| Dónde | Qué define |
+| --- | --- |
+| `tailwind.config.js` | Paleta, sombras discretas, retícula, animaciones de 150–250 ms |
+| `src/index.css` | `.card`, `.panel`, `.badge`, `.eyebrow`, `.canvas`, `.aurora` |
+| `src/components/ui/` | `Badge`, `KpiCard`, `EmptyState`, `NodeFlow` |
+
+### Paleta
+
+```
+fondo app      #0d0d0d   surface
+secundario     #141414   surface-soft
+tarjeta/panel  #1a1a1a   surface-panel
+hover/activo   #202020   surface-sunken
+burbuja user   #242424   surface-raised
+sidebar        #111111   surface-sidebar
+
+borde          #2a2a2a   line
+borde hover    #3a3a3a   line-strong
+
+texto          #f5f5f5   ink
+secundario     #a3a3a3   ink-soft
+apagado        #808080   ink-muted
+
+acento         #ff6d5a   brand-500     (hover #ff806f = brand-600)
+éxito          #7ee787   mint-500
+aviso          #ffb86b   warn-500
+error          #ff6b6b   danger-500
+```
+
+`ink` conserva el nombre pero ahora es texto claro sobre fondo oscuro.
+
+> **El acento lleva texto oscuro.** `#ff6d5a` con texto blanco da 2.8:1 y no cumple AA; con
+> `#0d0d0d` sube a 7.0:1. Por eso `Button` variante `primary` usa `text-surface`. Si añades un
+> botón de acento, no le pongas texto blanco.
+
+> **`ink-muted` es `#808080`, no `#737373`.** El valor de la paleta original daba 4.1:1 sobre el
+> fondo y se quedaba corto para AA; `#808080` llega a 4.85:1 con el mismo papel visual.
+
+`NodeFlow` dibuja los flujos de nodos conectados (hero, "Cómo funciona", CTA de demo). Es
+**decorativo**: no hay motor de workflows detrás.
+
+### Panel de la demo
+
+`/demo/barberia` usa `components/barber-demo/AppShell.tsx`: barra superior, sidebar `#111111`
+con el elemento activo en `#202020` y barra de acento a la izquierda, y contenido sobre `#0d0d0d`.
+En móvil el sidebar se convierte en menú desplegable.
+
+Las secciones son: Inicio (KPIs, próximas citas, actividad), Agenda, Clientes, Asistente,
+Publicaciones, Reportes, Página pública y Configuración.
+
+### Marca
+
+Todo el nombre visible sale de `site.name` en `src/lib/site.ts` (`KNO`), junto con `tagline`
+(«Automatización inteligente para negocios.») y `headline` («Tu negocio, más fácil.»).
+`src/components/Logo.tsx` es el wordmark: texto, sin icono, con la última letra en el acento.
+
+### Carrusel de promociones
+
+`src/components/ui/Carousel.tsx` — sin dependencias, construido sobre **scroll-snap nativo**.
+Apoyarse en el scroll del navegador da gratis el deslizamiento con el dedo y la inercia en móvil;
+las flechas y los puntos solo llaman a `scrollTo`.
+
+- Solo aparecen las publicaciones en estado `PUBLICADA`, más recientes primero.
+- Con **una sola** publicación no se muestran flechas, puntos ni autoplay.
+- Con **dos o más**: flechas (ocultas en móvil), puntos, deslizamiento y avance automático
+  cada 5,5 s que se pausa al interactuar y se reanuda 9 s después.
+- Sin publicaciones, un estado vacío en lugar de un carrusel vacío.
+- Respeta `prefers-reduced-motion`: sin autoplay ni desplazamiento animado.
+
+Al público no se le muestra el estado de la publicación: si la ve, es que está publicada.
+El panel de administración conserva su lista con estados y acciones (Ver, Editar, Aprobar,
+Publicar) sin cambios.

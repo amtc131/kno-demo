@@ -1,0 +1,123 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    /* Compensa el header fijo al navegar con anclas. */
+    scroll-padding-top: 5.5rem;
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-surface text-ink font-sans antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Foco visible y consistente para navegación con teclado. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-brand-500 ring-offset-2 ring-offset-surface rounded;
+  }
+
+  ::selection {
+    @apply bg-brand-500/30 text-ink;
+  }
+
+  /* Los controles nativos (date, select) también en oscuro. */
+  input,
+  select,
+  textarea {
+    color-scheme: dark;
+  }
+}
+
+@layer components {
+  .container-page {
+    @apply mx-auto w-full max-w-6xl px-5 sm:px-6 lg:px-8;
+  }
+
+  /* Superficie base: gris muy oscuro sobre negro, con borde fino. */
+  .card {
+    @apply rounded-xl border border-line bg-surface-panel;
+  }
+
+  .card-hover {
+    @apply transition duration-200 hover:border-line-strong hover:bg-surface-sunken;
+  }
+
+  /* Panel de aplicación (dashboard). */
+  .panel {
+    @apply rounded-lg border border-line bg-surface-panel;
+  }
+
+  .eyebrow {
+    @apply inline-flex items-center gap-2 rounded-full border border-line bg-surface-panel px-3 py-1 text-xs font-semibold uppercase tracking-wide text-ink-soft;
+  }
+
+  /* Etiqueta de estado. El color lo aporta quien la usa. */
+  .badge {
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-2 py-1 text-[11px] font-semibold uppercase tracking-wide;
+  }
+
+  /* Lienzo con retícula, para las zonas de flujo/automatización. */
+  .canvas {
+    @apply bg-surface-soft bg-grid-dots;
+    background-size: 22px 22px;
+  }
+
+  /*
+   * Resplandores de color muy tenues sobre el fondo negro. En oscuro basta con
+   * opacidades bajas: el objetivo es dar profundidad, no teñir la página.
+   */
+  .aurora {
+    background-color: #0d0d0d;
+    background-image:
+      radial-gradient(56% 46% at 8% 0%, rgba(255, 109, 90, 0.16) 0%, transparent 64%),
+      radial-gradient(52% 44% at 88% 4%, rgba(122, 104, 214, 0.16) 0%, transparent 66%),
+      radial-gradient(48% 40% at 46% 26%, rgba(255, 184, 107, 0.09) 0%, transparent 68%),
+      radial-gradient(50% 42% at 4% 66%, rgba(94, 130, 255, 0.1) 0%, transparent 68%),
+      radial-gradient(46% 40% at 74% 82%, rgba(255, 109, 90, 0.1) 0%, transparent 68%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@layer utilities {
+  /* Oculta la barra del carrusel: se navega con flechas, puntos o deslizando. */
+  .scrollbar-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Barra de desplazamiento discreta dentro de paneles y del mockup del teléfono. */
+  .scrollbar-slim {
+    scrollbar-width: thin;
+    scrollbar-color: #3a3a3a transparent;
+  }
+  .scrollbar-slim::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+  .scrollbar-slim::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scrollbar-slim::-webkit-scrollbar-thumb {
+    background-color: #3a3a3a;
+    border-radius: 999px;
+  }
+}
