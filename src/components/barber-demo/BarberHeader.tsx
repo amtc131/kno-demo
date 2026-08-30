@@ -1,39 +1,55 @@
 import { useState } from 'react'
-import { Button } from '@/components/Button'
-import { barber } from '@/data/barberDemoData'
+import { useBusiness } from '@/domain/business/BusinessContext'
+import { useScrolled } from '@/hooks/useScrolled'
 import { cn } from '@/lib/cn'
 
 const links = [
   { label: 'Inicio', href: '#barberia-inicio' },
   { label: 'Servicios', href: '#barberia-servicios' },
+  { label: 'Trabajos', href: '#barberia-galeria' },
+  { label: 'Productos', href: '#barberia-productos' },
   { label: 'Promociones', href: '#barberia-promociones' },
-  { label: 'Galería', href: '#barberia-galeria' },
-  { label: 'Horarios', href: '#barberia-horarios' },
   { label: 'Contacto', href: '#barberia-contacto' },
 ]
 
 /**
- * Header de la página pública del negocio. Es parte de la maqueta: vive dentro
- * de la demo, no reemplaza al header de KNO.
+ * Header de la página pública del negocio. Es la marca del negocio, no la de
+ * KNO: vive dentro de la página pública y no reemplaza al header de la landing.
  */
 export function BarberHeader({ onBook }: { onBook: () => void }) {
+  const business = useBusiness()
   const [open, setOpen] = useState(false)
+  // Al bajar, el fondo se vuelve sólido para que el menú no se pierda sobre la foto.
+  const scrolled = useScrolled(24)
 
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-surface/95 text-ink backdrop-blur">
-      <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
-        <a href="#barberia-inicio" className="flex items-center gap-2 rounded-lg font-extrabold tracking-tight">
-          <span aria-hidden="true">{barber.logo}</span>
-          <span className="truncate">{barber.name}</span>
+    <header
+      className={cn(
+        'sticky top-0 z-30 border-b transition duration-300',
+        scrolled || open
+          ? 'border-[color:var(--bs-line)] bg-[color:var(--bs-scrim)] backdrop-blur'
+          : 'border-transparent bg-transparent',
+      )}
+    >
+      <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:h-20">
+        <a
+          href="#barberia-inicio"
+          className="flex min-w-0 items-center gap-2.5"
+          aria-label={`${business.legalName} — inicio`}
+        >
+          <span aria-hidden="true" className="text-lg">
+            {business.logo}
+          </span>
+          <span className="barber-display truncate text-sm sm:text-base">{business.name}</span>
         </a>
 
-        <nav aria-label="Navegación de la barbería" className="hidden md:block">
+        <nav aria-label={`Navegación de ${business.name}`} className="hidden lg:block">
           <ul className="flex items-center gap-1">
             {links.map((link) => (
               <li key={link.href}>
                 <a
                   href={link.href}
-                  className="rounded-lg px-3 py-2 text-sm font-medium text-ink-soft transition hover:bg-surface-sunken hover:text-ink"
+                  className="rounded-lg px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[color:var(--bs-text-soft)] transition hover:text-[color:var(--brand-primary)]"
                 >
                   {link.label}
                 </a>
@@ -42,17 +58,18 @@ export function BarberHeader({ onBook }: { onBook: () => void }) {
           </ul>
         </nav>
 
-        <div className="flex items-center gap-2">
-          <Button onClick={onBook} className="hidden sm:inline-flex">
+        <div className="flex flex-shrink-0 items-center gap-2">
+          <button type="button" onClick={onBook} className="barber-btn hidden text-xs sm:inline-flex">
             Reservar cita
-          </Button>
+          </button>
+
           <button
             type="button"
             onClick={() => setOpen((value) => !value)}
             aria-expanded={open}
             aria-controls="barberia-menu"
-            aria-label={open ? 'Cerrar menú de la barbería' : 'Abrir menú de la barbería'}
-            className="flex h-11 w-11 items-center justify-center rounded-xl border border-line-strong text-ink transition hover:bg-surface-sunken md:hidden"
+            aria-label={open ? 'Cerrar menú del negocio' : 'Abrir menú del negocio'}
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-[color:var(--bs-line-strong)] transition hover:border-[color:var(--brand-primary)] lg:hidden"
           >
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" aria-hidden="true">
               <path
@@ -66,33 +83,37 @@ export function BarberHeader({ onBook }: { onBook: () => void }) {
         </div>
       </div>
 
+      {/* Navegación móvil: el mismo menú, en vertical y con objetivos grandes. */}
       <div
         id="barberia-menu"
-        className={cn('border-t border-line md:hidden', open ? 'block' : 'hidden')}
+        className={cn(
+          'border-t border-[color:var(--bs-line)] bg-[color:var(--bs-bg)] lg:hidden',
+          open ? 'block' : 'hidden',
+        )}
       >
-        <ul className="mx-auto w-full max-w-5xl px-4 py-3 sm:px-6">
+        <ul className="mx-auto w-full max-w-6xl px-4 py-3 sm:px-6">
           {links.map((link) => (
             <li key={link.href}>
               <a
                 href={link.href}
                 onClick={() => setOpen(false)}
-                className="flex min-h-[48px] items-center rounded-xl px-3 font-medium text-ink-soft transition hover:bg-surface-sunken hover:text-ink"
+                className="flex min-h-[48px] items-center rounded-xl px-3 text-sm font-semibold uppercase tracking-[0.14em] text-[color:var(--bs-text-soft)] transition hover:bg-[color:var(--bs-surface-2)] hover:text-[color:var(--bs-text)]"
               >
                 {link.label}
               </a>
             </li>
           ))}
           <li className="pt-2">
-            <Button
-              size="lg"
+            <button
+              type="button"
               onClick={() => {
                 setOpen(false)
                 onBook()
               }}
-              className="w-full"
+              className="barber-btn w-full"
             >
               Reservar cita
-            </Button>
+            </button>
           </li>
         </ul>
       </div>

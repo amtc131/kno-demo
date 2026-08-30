@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Logo } from '@/components/Logo'
 import { demoViews, type DemoView } from '@/components/barber-demo/DemoNav'
-import { barber } from '@/data/barberDemoData'
+import { useBusiness } from '@/domain/business/BusinessContext'
 import { Link } from '@/lib/router'
 import { site } from '@/lib/site'
 import { useLockBodyScroll } from '@/hooks/useLockBodyScroll'
@@ -60,11 +60,23 @@ function NavItems({
   )
 }
 
+/** Iniciales del negocio para el avatar de la barra superior. */
+function initialsOf(name: string): string {
+  return name
+    .split(' ')
+    .slice(0, 2)
+    .map((word) => word[0] ?? '')
+    .join('')
+    .toUpperCase()
+}
+
 /**
- * Marco de aplicación de la demo: barra superior + sidebar en escritorio,
- * y menú desplegable en móvil.
+ * Marco de aplicación del panel: barra superior + sidebar en escritorio,
+ * y menú desplegable en móvil. Muestra el negocio que se está administrando.
  */
 export function AppShell({ active, onChange, children }: AppShellProps) {
+  const business = useBusiness()
+  const initials = initialsOf(business.name)
   const [menuOpen, setMenuOpen] = useState(false)
   useLockBodyScroll(menuOpen)
 
@@ -112,7 +124,7 @@ export function AppShell({ active, onChange, children }: AppShellProps) {
 
           <span aria-hidden="true" className="hidden h-5 w-px bg-line sm:block" />
 
-          <p className="min-w-0 flex-1 truncate text-sm font-semibold">{barber.name}</p>
+          <p className="min-w-0 flex-1 truncate text-sm font-semibold">{business.name}</p>
 
           <span className="hidden rounded-md border border-warn-500/30 bg-warn-50 px-2 py-1 text-[11px] font-semibold text-warn-500 sm:inline">
             Demostración
@@ -133,7 +145,7 @@ export function AppShell({ active, onChange, children }: AppShellProps) {
           </button>
 
           <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-500 text-xs font-bold text-surface">
-            EP
+            {initials}
           </span>
         </div>
       </header>
@@ -178,7 +190,7 @@ export function AppShell({ active, onChange, children }: AppShellProps) {
           {/* Encabezado de la vista activa */}
           <div className="border-b border-line bg-surface-sidebar px-4 py-5 sm:px-6 sm:py-6">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
-              {barber.name}
+              {business.name}
             </p>
             <h1 className="mt-1 flex items-center gap-2 text-xl font-extrabold tracking-tight sm:text-2xl">
               <span aria-hidden="true">{current?.icon}</span>

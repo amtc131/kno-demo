@@ -1,0 +1,76 @@
+name: kno
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: kno
+      POSTGRES_PASSWORD: kno
+      POSTGRES_DB: kno
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kno -d kno"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    environment:
+      PORT: "8081"
+      LOG_LEVEL: info
+      DATABASE_URL: postgres://kno:kno@postgres:5432/kno?sslmode=disable
+      # Orígenes exactos, sin comodín. El frontend en desarrollo corre en 5173;
+      # se puede sobreescribir desde el entorno para otros puertos o dominios.
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+      # Host desde el que el navegador pide las imágenes. Solo se usa al
+      # componer respuestas: la base guarda rutas, no URLs.
+      IMAGE_PUBLIC_BASE_URL: ${IMAGE_PUBLIC_BASE_URL:-http://localhost:8083}
+    ports:
+      - "8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  bot:
+    build:
+      context: .
+      dockerfile: services/bot/Dockerfile
+    environment:
+      PORT: "8082"
+      LOG_LEVEL: info
+      AI_PROVIDER: mock
+    ports:
+      - "8082:8082"
+
+  image:
+    build:
+      context: .
+      dockerfile: services/image/Dockerfile
+    environment:
+      PORT: "8083"
+      LOG_LEVEL: info
+      MAX_UPLOAD_BYTES: "5242880"
+      DATABASE_URL: postgres://kno:kno@postgres:5432/kno?sslmode=disable
+      IMAGE_STORAGE_DIR: /data/images
+      IMAGE_MAX_WIDTH: "2000"
+      IMAGE_MAX_HEIGHT: "2000"
+      IMAGE_THUMB_MAX: "400"
+      IMAGE_WEBP_QUALITY: "80"
+    ports:
+      - "8083:8083"
+    volumes:
+      - image-data:/data/images
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  image-data:

@@ -2,7 +2,7 @@ import { Badge } from '@/components/ui/Badge'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { KpiCard } from '@/components/ui/KpiCard'
 import { useBarberDemo } from '@/components/barber-demo/DemoState'
-import { serviceById, to12h } from '@/data/barberDemoData'
+import { to12h } from '@/domain/business/format'
 import { useInView } from '@/hooks/useInView'
 
 function greeting(): string {
@@ -15,7 +15,7 @@ function greeting(): string {
 /** Inicio del panel: saludo, métricas del día y lo que viene. */
 export function AdminDashboard() {
   const { ref, inView } = useInView<HTMLDivElement>({ threshold: 0.1 })
-  const { stats, upcoming, activity } = useBarberDemo()
+  const { stats, upcoming, activity, serviceById } = useBarberDemo()
 
   return (
     <div ref={ref} className="space-y-6">

@@ -3,19 +3,29 @@ import { useScrolled } from '@/hooks/useScrolled'
 import { whatsappLink } from '@/lib/site'
 import { cn } from '@/lib/cn'
 
+interface FloatingWhatsAppProps {
+  /** Enlace de WhatsApp. Por defecto, el de KNO. */
+  href?: string
+  /** Texto accesible y etiqueta visible en escritorio. */
+  label?: string
+}
+
 /**
  * Botón flotante de contacto. Aparece después del hero para no competir
  * con los botones principales al abrir la página.
  */
-export function FloatingWhatsApp() {
+export function FloatingWhatsApp({
+  href = whatsappLink(),
+  label = 'Hablar por WhatsApp',
+}: FloatingWhatsAppProps = {}) {
   const visible = useScrolled(520)
 
   return (
     <a
-      href={whatsappLink()}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label="Hablar por WhatsApp"
+      aria-label={label}
       className={cn(
         'fixed bottom-5 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full',
         'bg-mint-500 text-surface shadow-lift transition-all duration-300 hover:bg-mint-600',

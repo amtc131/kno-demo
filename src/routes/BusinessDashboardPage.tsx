@@ -12,12 +12,47 @@ import { demoViews, type DemoView } from '@/components/barber-demo/DemoNav'
 import { PostGenerator } from '@/components/barber-demo/PostGenerator'
 import { Reports } from '@/components/barber-demo/Reports'
 import { Settings } from '@/components/barber-demo/Settings'
-import { barber } from '@/data/barberDemoData'
+import { BusinessProvider } from '@/domain/business/BusinessContext'
+import { businessPublicPath } from '@/domain/business/resolveBusiness'
+import type { BusinessConfig } from '@/domain/business/types'
 import { Link } from '@/lib/router'
 import { requestDemo } from '@/lib/demoRequest'
 import { site } from '@/lib/site'
 
-function DemoContent() {
+/**
+ * Vista previa de la página pública dentro del panel: el marco de navegador deja
+ * claro que es el sitio del negocio, no una sección más del dashboard.
+ */
+function PublicSitePreview({
+  business,
+  onBook,
+}: {
+  business: BusinessConfig
+  onBook: (serviceId?: string) => void
+}) {
+  return (
+    <div className="overflow-hidden rounded-2xl border border-line shadow-soft">
+      <div className="flex items-center gap-2 border-b border-line bg-surface-soft px-4 py-3">
+        <span className="h-2.5 w-2.5 rounded-full bg-danger-500/60" aria-hidden="true" />
+        <span className="h-2.5 w-2.5 rounded-full bg-warn-500/60" aria-hidden="true" />
+        <span className="h-2.5 w-2.5 rounded-full bg-mint-500/60" aria-hidden="true" />
+        <span className="ml-2 min-w-0 flex-1 truncate rounded-md bg-surface-panel px-2.5 py-1 text-[11px] text-ink-muted shadow-ring">
+          Página pública de {business.name}
+        </span>
+        <Link
+          to={businessPublicPath(business)}
+          className="flex-shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold text-ink-soft transition hover:text-ink"
+        >
+          Abrir página ↗
+        </Link>
+      </div>
+
+      <BarberPublicPage onBook={onBook} />
+    </div>
+  )
+}
+
+function DashboardContent({ business }: { business: BusinessConfig }) {
   const [view, setView] = useState<DemoView>('inicio')
   const [booking, setBooking] = useState(false)
   const [bookingService, setBookingService] = useState<string | undefined>()
@@ -25,11 +60,11 @@ function DemoContent() {
   // Título propio de la ruta; al salir se restaura el de la landing.
   useEffect(() => {
     const previous = document.title
-    document.title = `Panel — ${barber.name} · ${site.name}`
+    document.title = `Panel — ${business.name} · ${site.name}`
     return () => {
       document.title = previous
     }
-  }, [])
+  }, [business])
 
   const openBooking = (serviceId?: string) => {
     setBookingService(serviceId)
@@ -65,7 +100,9 @@ function DemoContent() {
           <PostGenerator key="publicaciones" onGoPublic={goToPromotions} />
         )}
         {view === 'reportes' && <Reports key="reportes" />}
-        {view === 'publica' && <BarberPublicPage key="publica" onBook={openBooking} />}
+        {view === 'publica' && (
+          <PublicSitePreview key="publica" business={business} onBook={openBooking} />
+        )}
         {view === 'configuracion' && <Settings key="configuracion" />}
 
         {/* Cierre comercial: barra discreta para no competir con el producto. */}
@@ -101,10 +138,20 @@ function DemoContent() {
   )
 }
 
-export default function BarberDemoPage() {
+/**
+ * Panel de administración de UN negocio.
+ *
+ * Es la misma pantalla para todos: recibe el negocio ya resuelto y solo muestra
+ * sus datos. Cuando exista autenticación, el negocio vendrá de la sesión del
+ * usuario (`sessionBusiness()` en `@/domain/business/session`) en lugar de la
+ * ruta, y nada más de esta página tendrá que cambiar.
+ */
+export default function BusinessDashboardPage({ business }: { business: BusinessConfig }) {
   return (
-    <BarberDemoProvider>
-      <DemoContent />
-    </BarberDemoProvider>
+    <BusinessProvider business={business}>
+      <BarberDemoProvider key={business.id}>
+        <DashboardContent business={business} />
+      </BarberDemoProvider>
+    </BusinessProvider>
   )
 }

@@ -1,17 +1,15 @@
-import {
-  assistantFallback,
-  barber,
-  formatMoney,
-  services,
-  type BarberService,
-} from '@/data/barberDemoData'
+import { findService, formatMoney } from '@/domain/business/format'
+import type { BusinessConfig, BusinessService } from '@/domain/business/types'
 
 /**
  * "Cerebro" del asistente de la demo.
  *
  * Es deliberadamente simple: reconoce la intención por palabras clave y responde
- * SOLO con datos que el negocio ya declaró en `barberDemoData.ts`. Si no reconoce
+ * SOLO con datos que el negocio ya declaró en su `BusinessConfig`. Si no reconoce
  * la pregunta, lo dice en lugar de inventar precios, horarios o disponibilidad.
+ *
+ * Recibe el negocio como parámetro: nunca lee datos de un negocio en concreto, de
+ * modo que el mismo asistente sirve a todos sin mezclar información.
  *
  * No hay ninguna API de IA conectada.
  */
@@ -34,34 +32,54 @@ function normalize(text: string): string {
 
 const has = (text: string, words: string[]): boolean => words.some((word) => text.includes(word))
 
-/** Detecta a qué servicio se refiere la pregunta. Devuelve null si no menciona ninguno. */
-function detectService(text: string): BarberService | null {
-  const find = (id: string) => services.find((service) => service.id === id) ?? null
-
-  // Lo más específico primero: "corte + barba" contiene "corte" y "barba".
-  if (has(text, ['corte + barba', 'corte y barba', 'corte con barba', 'corte mas barba', 'corte+barba'])) {
-    return find('corte-barba')
+/**
+ * Detecta a qué servicio del negocio se refiere la pregunta.
+ *
+ * Compara contra el nombre y el id de cada servicio, así que funciona igual para
+ * una barbería que para un salón o un taller, sin listas de palabras por giro.
+ * Devuelve null si la pregunta no menciona ninguno.
+ */
+function detectService(text: string, business: BusinessConfig): BusinessService | null {
+  // 1. El nombre completo, tal cual: es la señal más fiable.
+  for (const service of business.services) {
+    if (text.includes(normalize(service.name))) return service
   }
-  if (has(text, ['infantil', 'nino', 'ninos', 'nene', 'chamaco'])) return find('infantil')
-  if (has(text, ['barba'])) return find('barba')
-  if (has(text, ['corte', 'pelo', 'cabello'])) return find('corte')
-  return null
+
+  /*
+   * 2. Por palabras: gana el servicio del que la pregunta menciona más términos,
+   * de modo que "corte + barba" gane a "corte" a secas. Los empates se resuelven
+   * por el orden del catálogo, que es el que el negocio decidió.
+   */
+  let best: { service: BusinessService; hits: number } | null = null
+
+  for (const service of business.services) {
+    const words = [normalize(service.name), normalize(service.id.replace(/-/g, ' '))]
+      .join(' ')
+      .split(/\s+/)
+      .filter((word) => word.length > 3)
+
+    const hits = new Set(words.filter((word) => text.includes(word))).size
+    if (hits > 0 && (!best || hits > best.hits)) best = { service, hits }
+  }
+
+  return best?.service ?? null
 }
 
-function priceLines(): string[] {
+function priceLines(business: BusinessConfig): string[] {
   return [
     'Estos son nuestros servicios y precios:',
     '',
-    ...services.map(
+    ...business.services.map(
       (service) => `${service.icon} ${service.name} — ${formatMoney(service.price)} MXN`,
     ),
   ]
 }
 
-export function answerQuestion(question: string): AssistantAnswer {
+export function answerQuestion(question: string, business: BusinessConfig): AssistantAnswer {
   const text = normalize(question)
+  const fallback = business.assistant.fallback
 
-  if (!text) return { lines: [assistantFallback] }
+  if (!text) return { lines: [fallback] }
 
   const asksPrice = has(text, ['precio', 'cuesta', 'cuanto', 'costo', 'vale', 'tarifa', 'cobran'])
   const asksSchedule = has(text, [
@@ -90,30 +108,32 @@ export function answerQuestion(question: string): AssistantAnswer {
 
   // Precio de un servicio concreto.
   if (asksPrice) {
-    const service = detectService(text)
+    const service = detectService(text, business)
     if (service) {
+      const found = findService(business, service.id)
       return {
-        lines: [`El ${service.name.toLowerCase()} tiene un costo de ${formatMoney(service.price)} MXN. ✂️`],
+        lines: [`El ${found.name.toLowerCase()} tiene un costo de ${formatMoney(found.price)} MXN. ✂️`],
       }
     }
-    return { lines: priceLines() }
+    return { lines: priceLines(business) }
   }
 
   if (asksSchedule) {
+    const { open, closed } = business.schedule
     return {
       lines: [
-        `Estamos abiertos de ${barber.schedule.weekdays.spokenDays} de ${barber.schedule.weekdays.spokenHours}.`,
-        `Los ${barber.schedule.sunday.days.toLowerCase()}s permanecemos cerrados.`,
+        `Estamos abiertos de ${open.spokenDays ?? open.days} de ${open.spokenHours ?? open.hours}.`,
+        `${closed.days} permanecemos cerrados.`,
       ],
     }
   }
 
   if (asksLocation) {
+    // Si el negocio tiene dirección escrita se dice; si no, solo el enlace real.
     return {
-      lines: [
-        `Estamos ubicados en el ${barber.location.area.toLowerCase()}.`,
-        `📍 ${barber.location.address}`,
-      ],
+      lines: business.location.address
+        ? [business.location.address, `📍 ${business.location.mapsUrl}`]
+        : ['Puedes ver nuestra ubicación exacta en Google Maps:', `📍 ${business.location.mapsUrl}`],
     }
   }
 
@@ -125,7 +145,7 @@ export function answerQuestion(question: string): AssistantAnswer {
   }
 
   if (asksServices) {
-    return { lines: priceLines() }
+    return { lines: priceLines(business) }
   }
 
   // Un saludo sin pregunta: se ofrece ayuda, no se inventa nada.
@@ -137,5 +157,5 @@ export function answerQuestion(question: string): AssistantAnswer {
     }
   }
 
-  return { lines: [assistantFallback] }
+  return { lines: [fallback] }
 }

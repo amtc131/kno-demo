@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button'
 import { Modal } from '@/components/Modal'
-import { availableSlots, barber, formatMoney, services } from '@/data/barberDemoData'
+import { useBusiness } from '@/domain/business/BusinessContext'
+import { formatMoney } from '@/domain/business/format'
 import { useBarberDemo } from '@/components/barber-demo/DemoState'
 import { fieldClass, labelClass } from '@/lib/formStyles'
 
@@ -31,6 +32,9 @@ function today(): string {
  * Reserva de cita. Todo se maneja con estado local: no hay backend ni se guarda nada.
  */
 export function BookingModal({ open, onClose, initialServiceId }: BookingModalProps) {
+  const business = useBusiness()
+  const { services } = business
+  const { availableSlots } = business.booking
   const [values, setValues] = useState<BookingValues>({
     nombre: '',
     telefono: '',
@@ -84,7 +88,7 @@ export function BookingModal({ open, onClose, initialServiceId }: BookingModalPr
 
           <dl className="mt-5 divide-y divide-line rounded-xl border border-line text-left text-sm">
             {[
-              { label: 'Negocio', value: barber.name },
+              { label: 'Negocio', value: business.name },
               { label: 'Servicio', value: `${service.name} — ${formatMoney(service.price)}` },
               { label: 'Fecha', value: values.fecha },
               { label: 'Hora', value: values.hora },

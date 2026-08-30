@@ -3,14 +3,9 @@ import { Button } from '@/components/Button'
 import { Badge } from '@/components/ui/Badge'
 import { RegisterAttentionModal } from '@/components/barber-demo/RegisterAttentionModal'
 import { useBarberDemo } from '@/components/barber-demo/DemoState'
-import {
-  formatMoney,
-  kindMeta,
-  serviceById,
-  statusMeta,
-  type AgendaEntry,
-  type AttentionStatus,
-} from '@/data/barberDemoData'
+import { kindMeta, statusMeta } from '@/components/barber-demo/labels'
+import { formatMoney } from '@/domain/business/format'
+import type { Appointment, AttentionStatus } from '@/domain/business/types'
 import { cn } from '@/lib/cn'
 
 /** Siguiente paso natural para cada estado, para avanzar el día con un toque. */
@@ -33,7 +28,7 @@ function StatusBadge({ status }: { status: AttentionStatus }) {
   return <Badge tone={meta.tone}>{meta.label}</Badge>
 }
 
-function KindBadge({ entry }: { entry: AgendaEntry }) {
+function KindBadge({ entry }: { entry: Appointment }) {
   const meta = kindMeta[entry.kind]
   // Con cita es lo esperado (neutral); sin cita destaca en ámbar.
   return (
@@ -43,8 +38,8 @@ function KindBadge({ entry }: { entry: AgendaEntry }) {
   )
 }
 
-function AgendaRow({ entry }: { entry: AgendaEntry }) {
-  const { changeStatus } = useBarberDemo()
+function AgendaRow({ entry }: { entry: Appointment }) {
+  const { changeStatus, serviceById } = useBarberDemo()
   const service = serviceById(entry.serviceId)
   const step = nextStep[entry.status]
   const closed = entry.status === 'ATENDIDA' || entry.status === 'CANCELADA'

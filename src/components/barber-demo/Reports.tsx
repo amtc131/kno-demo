@@ -1,7 +1,7 @@
 import { Badge } from '@/components/ui/Badge'
 import { KpiCard } from '@/components/ui/KpiCard'
 import { useBarberDemo } from '@/components/barber-demo/DemoState'
-import { formatMoney, serviceById, services } from '@/data/barberDemoData'
+import { formatMoney } from '@/domain/business/format'
 import { useInView } from '@/hooks/useInView'
 
 /**
@@ -10,7 +10,7 @@ import { useInView } from '@/hooks/useInView'
  */
 export function Reports() {
   const { ref, inView } = useInView<HTMLDivElement>({ threshold: 0.1 })
-  const { agenda, stats, customers } = useBarberDemo()
+  const { agenda, stats, customers, services, serviceById } = useBarberDemo()
 
   const attended = agenda.filter((entry) => entry.status === 'ATENDIDA')
 

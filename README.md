@@ -265,3 +265,95 @@ las flechas y los puntos solo llaman a `scrollTo`.
 Al público no se le muestra el estado de la publicación: si la ve, es que está publicada.
 El panel de administración conserva su lista con estados y acciones (Ver, Editar, Aprobar,
 Publicar) sin cambios.
+
+---
+
+## Monorepo
+
+El frontend sigue en la raíz (es lo que Vercel despliega). Los servicios de backend
+viven junto a él:
+
+```
+services/api      Go · resuelve negocios (tenants)
+services/bot      Go · responde mensajes con un proveedor de IA
+services/image    Go · recibe imágenes y las encola
+packages/events   Go · contrato de eventos (Publisher, sin broker todavía)
+infrastructure/   Esquema de PostgreSQL
+```
+
+### Levantar todo
+
+```bash
+make up          # Postgres + los tres servicios
+make logs
+make down
+```
+
+| Servicio | Puerto | Endpoints |
+| --- | --- | --- |
+| api | 8081 | `GET /health`, `GET /api/v1/businesses/{slug}` — lee de PostgreSQL |
+| bot | 8082 | `GET /health`, `POST /api/v1/messages/test` |
+| image | 8083 | `GET /health`, `POST /api/v1/images` (multipart: `businessId`, `image`), `GET /api/v1/businesses/{businessId}/images`, `GET /api/v1/images/{businessId}/{imageId}/{archivo}` |
+| postgres | 5432 | usuario/clave/base: `kno` |
+
+### El frontend contra la API
+
+`VITE_API_URL` decide de dónde sale la identidad del negocio:
+
+| Valor | Comportamiento |
+| --- | --- |
+| `http://localhost:8081` (`.env.development`) | El slug se resuelve contra `GET /api/v1/businesses/{slug}` (PostgreSQL). Servicios, galería, promociones, horarios y tema siguen siendo locales. |
+| vacía o sin definir (Vercel hoy) | No se hace ninguna petición: todo se resuelve con el registro local. |
+
+Si la API está configurada pero no responde, se usa el registro local como
+respaldo **temporal** y se avisa por consola (ver `useResolvedBusiness`).
+
+La API solo acepta los orígenes de `CORS_ALLOWED_ORIGINS` (exactos, sin comodín).
+
+### Sin Docker
+
+```bash
+# api exige DATABASE_URL y hace ping al arrancar: no levanta sin base.
+cd services/api
+DATABASE_URL="postgres://kno:kno@localhost:5432/kno?sslmode=disable" go run .
+
+cd services/bot && go run .     # bot e image no necesitan base
+```
+
+`make ci` corre lo mismo que GitHub Actions: build del frontend, `go vet`, `go test`
+y `go build` de los cuatro módulos.
+
+### Imágenes
+
+```bash
+curl -F "businessId=yin-barber" -F "image=@foto.jpg" http://localhost:8083/api/v1/images
+```
+
+Devuelve `imageUrl` y `thumbnailUrl`. Cada imagen se guarda en
+`{IMAGE_STORAGE_DIR}/{businessId}/{imageId}/` con el original, `image.webp` y
+`thumbnail.webp`, y su metadata técnica (dimensiones, pesos, tipo) en la tabla
+`images` de PostgreSQL. Configurable con `IMAGE_MAX_WIDTH`, `IMAGE_MAX_HEIGHT`,
+`IMAGE_THUMB_MAX`, `IMAGE_WEBP_QUALITY` y `MAX_UPLOAD_BYTES`.
+
+```bash
+curl http://localhost:8083/api/v1/businesses/yin-barber/images
+```
+
+Lista las imágenes de un negocio, las más recientes primero.
+
+### Tests de integración
+
+Los tests que tocan PostgreSQL se saltan si no hay base: se activan con
+`TEST_DATABASE_URL`.
+
+```bash
+make up
+cd services/api
+TEST_DATABASE_URL="postgres://kno:kno@localhost:5432/kno?sslmode=disable" go test ./... -run Postgres
+```
+
+### Qué NO está conectado todavía
+
+Kafka, OpenAI/Gemini, WhatsApp y el procesamiento real de imágenes. Las interfaces
+(`events.Publisher`, `ai.Provider`) ya están puestas para que entren sin reescribir
+los servicios. El frontend todavía no consume la API: sigue con sus datos locales.

@@ -1,7 +1,13 @@
 import type { ChatMessage } from '@/data/demo'
 import { cn } from '@/lib/cn'
 
-export function ChatBubble({ message }: { message: ChatMessage }) {
+interface ChatBubbleProps {
+  message: ChatMessage
+  /** Negocio que firma la respuesta. Por defecto, el ejemplo de la landing. */
+  business?: string
+}
+
+export function ChatBubble({ message, business = 'Barbería El Primo' }: ChatBubbleProps) {
   const isClient = message.from === 'cliente'
 
   return (
@@ -15,7 +21,7 @@ export function ChatBubble({ message }: { message: ChatMessage }) {
         )}
       >
         {!isClient && (
-          <p className="mb-1 text-[11px] font-bold text-brand-500">Asistente · Barbería El Primo</p>
+          <p className="mb-1 text-[11px] font-bold text-brand-500">Asistente · {business}</p>
         )}
         {message.lines.map((line, index) =>
           line === '' ? (

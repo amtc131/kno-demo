@@ -3,7 +3,7 @@ import { Button } from '@/components/Button'
 import { PhotoPlaceholder } from '@/components/PhotoPlaceholder'
 import { PublicationList } from '@/components/barber-demo/PublicationList'
 import { useBarberDemo } from '@/components/barber-demo/DemoState'
-import { barber, postPlaceholder, postVariants } from '@/data/barberDemoData'
+import { useBusiness } from '@/domain/business/BusinessContext'
 import { fieldClass, labelClass } from '@/lib/formStyles'
 import { cn } from '@/lib/cn'
 
@@ -15,6 +15,8 @@ interface PostGeneratorProps {
 }
 
 export function PostGenerator({ onGoPublic }: PostGeneratorProps) {
+  const business = useBusiness()
+  const { postVariants, postPlaceholder } = business.content
   const { addPublication, setPublicationStatus, editPublication } = useBarberDemo()
 
   const [stage, setStage] = useState<Stage>('inicio')
@@ -238,10 +240,10 @@ export function PostGenerator({ onGoPublic }: PostGeneratorProps) {
                     aria-hidden="true"
                     className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-raised text-sm text-ink"
                   >
-                    {barber.logo}
+                    {business.logo}
                   </span>
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-bold">{barber.name}</p>
+                    <p className="truncate text-sm font-bold">{business.name}</p>
                     <p className="text-[11px] text-ink-muted">Publicación sugerida</p>
                   </div>
                 </div>

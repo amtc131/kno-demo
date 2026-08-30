@@ -1,0 +1,11 @@
+node_modules
+dist
+.git
+.github
+imagenes
+public
+src
+.claude
+*.md
+go.work
+go.work.sum

@@ -1,5 +1,6 @@
 import { Badge } from '@/components/ui/Badge'
-import { barber, formatMoney, services } from '@/data/barberDemoData'
+import { useBusiness } from '@/domain/business/BusinessContext'
+import { formatMoney } from '@/domain/business/format'
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
@@ -15,24 +16,31 @@ function Row({ label, value }: { label: string; value: string }) {
  * En V1 se muestran en modo lectura: la edición llega más adelante.
  */
 export function Settings() {
+  const business = useBusiness()
+
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="panel p-5">
           <h3 className="font-bold tracking-tight">Datos del negocio</h3>
           <dl className="mt-3 divide-y divide-line-soft">
-            <Row label="Nombre" value={barber.name} />
-            <Row label="Dirección" value={barber.location.address} />
-            <Row label="Zona" value={barber.location.area} />
-            <Row label="Referencia" value={barber.location.reference} />
+            <Row label="Nombre" value={business.legalName} />
+            {/* Identificador con el que KNO separa los datos de cada negocio. */}
+            <Row label="Identificador" value={business.id} />
+            <Row label="Página pública" value={`kno.mx/${business.slug}`} />
+            <Row label="Teléfono" value={business.phoneDisplay} />
+            <Row
+              label="Ubicación"
+              value={business.location.address ?? 'Enlace de Google Maps'}
+            />
           </dl>
         </section>
 
         <section className="panel p-5">
           <h3 className="font-bold tracking-tight">Horarios</h3>
           <dl className="mt-3 divide-y divide-line-soft">
-            <Row label={barber.schedule.weekdays.days} value={barber.schedule.weekdays.hours} />
-            <Row label={barber.schedule.sunday.days} value={barber.schedule.sunday.hours} />
+            <Row label={business.schedule.open.days} value={business.schedule.open.hours} />
+            <Row label={business.schedule.closed.days} value={business.schedule.closed.hours} />
           </dl>
           <p className="mt-3 text-xs leading-relaxed text-ink-muted">
             El asistente usa estos horarios para responder. Cambiarlos aquí los cambia en toda la
@@ -44,7 +52,7 @@ export function Settings() {
       <section className="panel p-5">
         <h3 className="font-bold tracking-tight">Servicios y precios</h3>
         <ul className="mt-3 divide-y divide-line-soft">
-          {services.map((service) => (
+          {business.services.map((service) => (
             <li key={service.id} className="flex items-center gap-3 py-3">
               <span aria-hidden="true" className="text-lg">
                 {service.icon}

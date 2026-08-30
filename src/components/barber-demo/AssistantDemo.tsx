@@ -3,13 +3,7 @@ import { Button } from '@/components/Button'
 import { ChatBubble, TypingBubble } from '@/components/ChatBubble'
 import { PhoneFrame } from '@/components/PhoneFrame'
 import type { ChatMessage } from '@/data/demo'
-import {
-  assistantGreeting,
-  assistantSuggestions,
-  availableSlots,
-  barber,
-  serviceById,
-} from '@/data/barberDemoData'
+import { useBusiness } from '@/domain/business/BusinessContext'
 import { answerQuestion } from '@/lib/assistantBrain'
 import { useBarberDemo } from '@/components/barber-demo/DemoState'
 import { fieldClass } from '@/lib/formStyles'
@@ -20,11 +14,19 @@ function now(): string {
   return new Date().toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' })
 }
 
-/** El servicio que se agenda desde el chat en esta demo. */
-const DEFAULT_SERVICE_ID = 'corte-barba'
-
 export function AssistantDemo() {
-  const { registerAttention } = useBarberDemo()
+  const business = useBusiness()
+  const { registerAttention, serviceById } = useBarberDemo()
+
+  const { greeting: assistantGreeting, suggestions: assistantSuggestions } = business.assistant
+  const { availableSlots } = business.booking
+
+  /*
+   * Servicio que se agenda desde el chat: el destacado del negocio y, si no
+   * tiene ninguno, el primero de su catálogo. Nunca un id fijo, que solo
+   * existiría para un negocio.
+   */
+  const defaultServiceId = business.promotions.featured?.serviceId ?? business.services[0].id
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [typing, setTyping] = useState(false)
   const [step, setStep] = useState<Step>('charlando')
@@ -76,7 +78,7 @@ export function AssistantDemo() {
 
     const timer = window.setTimeout(() => replyAsAssistant([...assistantGreeting]), 400)
     timers.current.push(timer)
-  }, [replyAsAssistant])
+  }, [replyAsAssistant, assistantGreeting])
 
   useEffect(() => {
     start()
@@ -93,7 +95,7 @@ export function AssistantDemo() {
     setShowSlots(false)
     addCustomer(text)
 
-    const answer = answerQuestion(text)
+    const answer = answerQuestion(text, business)
     replyAsAssistant(answer.lines, () => {
       if (answer.offersSlots) {
         setStep('horarios')
@@ -114,7 +116,7 @@ export function AssistantDemo() {
 
   const handleConfirm = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const service = serviceById(DEFAULT_SERVICE_ID)
+    const service = serviceById(defaultServiceId)
 
     addCustomer(form.telefono ? `${form.nombre} · ${form.telefono}` : form.nombre)
 
@@ -122,7 +124,7 @@ export function AssistantDemo() {
     registerAttention({
       name: form.nombre,
       phone: form.telefono.trim() || undefined,
-      serviceId: DEFAULT_SERVICE_ID,
+      serviceId: defaultServiceId,
       kind: 'cita',
     })
 
@@ -130,7 +132,7 @@ export function AssistantDemo() {
       [
         '✅ ¡Cita registrada!',
         '',
-        barber.name,
+        business.name,
         '',
         `Servicio: ${service.name}`,
         'Fecha: Hoy',
@@ -149,11 +151,11 @@ export function AssistantDemo() {
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] lg:gap-12">
       <div className="min-w-0">
-        <PhoneFrame title={barber.name} subtitle="en línea">
+        <PhoneFrame title={business.name} subtitle="en línea">
           <div ref={scrollRef} className="scrollbar-slim h-[420px] overflow-y-auto">
             <div className="flex flex-col gap-2 p-3">
               {messages.map((message, index) => (
-                <ChatBubble key={index} message={message} />
+                <ChatBubble key={index} message={message} business={business.name} />
               ))}
               {typing && <TypingBubble />}
 
@@ -289,7 +291,7 @@ export function AssistantDemo() {
             Nada más. Si le preguntan algo que no está registrado, contesta:
           </p>
           <p className="mt-3 rounded-xl bg-surface-sunken px-4 py-3 text-sm italic leading-relaxed text-ink-soft">
-            «No tengo esa información disponible. Puedes contactar directamente con la barbería.»
+            «{business.assistant.fallback}»
           </p>
           <p className="mt-3 text-sm leading-relaxed text-ink-soft">
             Así no inventa precios ni promete horarios que no existen.

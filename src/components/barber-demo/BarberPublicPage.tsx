@@ -1,69 +1,84 @@
-import { Button, LinkButton } from '@/components/Button'
-import { WhatsAppIcon } from '@/components/icons'
+import { FloatingWhatsApp } from '@/components/FloatingWhatsApp'
+import { BarberContactCta } from '@/components/barber-demo/BarberContactCta'
+import { BarberFooter } from '@/components/barber-demo/BarberFooter'
 import { BarberHeader } from '@/components/barber-demo/BarberHeader'
 import { BarberHero } from '@/components/barber-demo/BarberHero'
+import { BusinessOverview } from '@/components/barber-demo/BusinessOverview'
 import { Gallery } from '@/components/barber-demo/Gallery'
+import { Products } from '@/components/barber-demo/Products'
 import { Promotions } from '@/components/barber-demo/Promotions'
 import { Schedule } from '@/components/barber-demo/Schedule'
 import { Services } from '@/components/barber-demo/Services'
-import { barber } from '@/data/barberDemoData'
+import { Social } from '@/components/barber-demo/Social'
+import { Testimonials } from '@/components/barber-demo/Testimonials'
+import { useBusiness } from '@/domain/business/BusinessContext'
+import { businessWhatsAppLink } from '@/domain/business/format'
+import { businessThemeVars } from '@/domain/business/theme'
+import { cn } from '@/lib/cn'
 
 interface BarberPublicPageProps {
+  /** Abre la reserva de la demo, opcionalmente con un servicio ya elegido. */
   onBook: (serviceId?: string) => void
+  /**
+   * `true` cuando la página se ve sola en su propia ruta (como la vería un
+   * cliente). Dentro del panel se deja en `false` para no soltar un botón
+   * flotante encima del dashboard.
+   */
+  standalone?: boolean
 }
 
-const demoWhatsapp = `https://wa.me/${barber.phone}?text=${encodeURIComponent(
-  'Hola, quiero agendar una cita en Barbería El Primo.',
-)}`
+/**
+ * Plantilla de la página pública de un negocio: lo que ven sus clientes.
+ *
+ * Es genérica a propósito. No sabe de barberías: renderiza el negocio activo
+ * (`useBusiness()`), sea Yin Barber, Salón María o cualquier alta futura. Por eso
+ * no hay una página por negocio, sino una sola plantilla y muchas configuraciones.
+ *
+ * La marca que se ve es la del negocio, no la de KNO — de eso trata la demo. El
+ * tema base vive en `.barber-site` (ver index.css) y `theme` lo sobreescribe con
+ * variables CSS en línea, así que cambiar de identidad visual no toca ni un
+ * componente.
+ */
+export function BarberPublicPage({ onBook, standalone = false }: BarberPublicPageProps) {
+  const business = useBusiness()
 
-/** Página pública del negocio: lo que verían los clientes de la barbería. */
-export function BarberPublicPage({ onBook }: BarberPublicPageProps) {
+  /*
+   * Reservas: si el negocio tiene agenda externa (`booking.externalUrl`), todos
+   * los botones de "Reservar" la abren en una pestaña nueva. Si no la tiene, se
+   * cae al modal de reserva de KNO.
+   */
+  const book = (serviceId?: string) => {
+    if (business.booking.externalUrl) {
+      window.open(business.booking.externalUrl, '_blank', 'noopener,noreferrer')
+      return
+    }
+    onBook(serviceId)
+  }
+
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface-panel shadow-soft">
-      {/* Barra de navegador para dejar claro que es una página web del negocio. */}
-      <div className="flex items-center gap-2 border-b border-line bg-surface-soft px-4 py-3">
-        <span className="h-2.5 w-2.5 rounded-full bg-danger-500/60" aria-hidden="true" />
-        <span className="h-2.5 w-2.5 rounded-full bg-warn-500/60" aria-hidden="true" />
-        <span className="h-2.5 w-2.5 rounded-full bg-mint-500/60" aria-hidden="true" />
-        <span className="ml-2 truncate rounded-md bg-surface-panel px-2.5 py-1 text-[11px] text-ink-muted shadow-ring">
-          barberiaelprimo.mx
-        </span>
-      </div>
-
-      <BarberHeader onBook={() => onBook()} />
-      <BarberHero onBook={() => onBook()} />
-      <Services onBook={(serviceId) => onBook(serviceId)} />
-      <Promotions />
+    <div
+      className={cn('barber-site', business.theme.texture === 'none' && 'barber-site--flat')}
+      style={businessThemeVars(business.theme)}
+    >
+      <BarberHeader onBook={() => book()} />
+      <BarberHero onBook={() => book()} />
+      <BusinessOverview onBook={() => book()} />
+      <Services onBook={book} />
       <Gallery />
+      <Products />
+      <Promotions onBook={book} />
+      <Testimonials />
+      <Social />
       <Schedule />
+      <BarberContactCta onBook={() => book()} />
+      <BarberFooter />
 
-      <section
-        id="barberia-contacto"
-        className="scroll-mt-20 border-t border-line bg-gradient-to-br from-brand-50 to-surface"
-      >
-        <div className="mx-auto w-full max-w-5xl px-4 py-12 text-center sm:px-6 sm:py-16">
-          <h2 className="text-balance text-2xl font-extrabold tracking-tight sm:text-3xl">
-            ¿Listo para tu próximo corte?
-          </h2>
-          <p className="mx-auto mt-3 max-w-md text-ink-soft">{barber.promo.text}</p>
-
-          <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
-            <Button size="lg" onClick={() => onBook()} className="w-full sm:w-auto">
-              Reservar cita
-            </Button>
-            <LinkButton
-              href={demoWhatsapp}
-              external
-              variant="whatsapp"
-              size="lg"
-              className="w-full sm:w-auto"
-            >
-              <WhatsAppIcon />
-              WhatsApp
-            </LinkButton>
-          </div>
-        </div>
-      </section>
+      {standalone && (
+        <FloatingWhatsApp
+          href={businessWhatsAppLink(business)}
+          label={`Hablar por WhatsApp con ${business.name}`}
+        />
+      )}
     </div>
   )
 }

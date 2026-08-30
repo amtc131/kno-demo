@@ -1,0 +1,8 @@
+go 1.23.0
+
+use (
+	./packages/events
+	./services/api
+	./services/bot
+	./services/image
+)

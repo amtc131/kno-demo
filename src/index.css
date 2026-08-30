@@ -121,3 +121,172 @@
     border-radius: 999px;
   }
 }
+
+/*
+ * ——— Página pública de la barbería ———
+ *
+ * Tema propio, encerrado en `.barber-site` para no tocar la paleta de KNO ni la
+ * del panel: la barbería debe verse como su propia marca, no como una landing
+ * de KNO. `--brand-primary` es el único color que cambia entre negocios.
+ */
+@layer components {
+  .barber-site {
+    --brand-primary: #c8a45c;
+    --brand-strong: #ddbc7c;
+    --bs-bg: #0a0a0a;
+    --bs-surface: #111111;
+    --bs-surface-2: #171717;
+    --bs-text: #f5f5f5;
+    --bs-text-soft: #a3a3a3;
+    --bs-line: rgba(245, 245, 245, 0.09);
+    --bs-line-strong: rgba(245, 245, 245, 0.16);
+    /* Fondo del header al desplazar y superficie de las secciones alternas. */
+    --bs-scrim: rgba(10, 10, 10, 0.92);
+    --bs-raised: #101010;
+    /* Cristal de las tarjetas flotantes del hero. */
+    --bs-glass: rgba(17, 17, 17, 0.74);
+    /*
+     * Acento translúcido para bordes en hover. Tailwind 3 no sabe aplicar
+     * opacidad sobre un color de variable (bg-[color:var(--x)]/40 se queda en
+     * transparente), así que el tono suave se declara aquí. La primera línea es
+     * el respaldo; la segunda lo deriva del acento donde haya color-mix().
+     */
+    --brand-soft: rgba(200, 164, 92, 0.38);
+    --brand-soft: color-mix(in srgb, var(--brand-primary) 38%, transparent);
+
+    position: relative;
+    isolation: isolate;
+    background-color: var(--bs-bg);
+    color: var(--bs-text);
+    /* `theme.typography` del negocio; sin valor, hereda la tipografía de KNO. */
+    font-family: var(--bs-font, inherit);
+  }
+
+  /*
+   * Grano de fondo. SVG en línea (feTurbulence): no hay petición de red ni
+   * imagen que descargar, y se repite en mosaico de 160px para que el ruido no
+   * se estire. Opacidad baja a propósito: textura de fondo, no imagen encima.
+   */
+  .barber-site::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0.38;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E");
+  }
+
+  /* `theme.texture: 'none'` — superficie limpia, para identidades claras. */
+  .barber-site--flat::before {
+    content: none;
+  }
+
+  /* Títulos editoriales: pocos, grandes y con mucho peso. */
+  .barber-display {
+    @apply font-extrabold uppercase leading-[0.95];
+    letter-spacing: -0.02em;
+  }
+
+  /* Antetítulo con filete corto, para abrir cada sección. */
+  .barber-eyebrow {
+    @apply inline-flex items-center gap-3 text-[11px] font-semibold uppercase;
+    letter-spacing: 0.22em;
+    color: var(--brand-primary);
+  }
+
+  .barber-eyebrow::before {
+    content: '';
+    width: 28px;
+    height: 1px;
+    background-color: currentColor;
+  }
+
+  /* Superficie de tarjeta de la barbería. */
+  .barber-card {
+    @apply rounded-xl;
+    background-color: var(--bs-surface);
+    border: 1px solid var(--bs-line);
+  }
+
+  /* Botón sólido de acento. Texto casi negro sobre oro: 8.9:1. */
+  .barber-btn {
+    @apply inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl px-6
+      text-sm font-bold uppercase transition duration-200 active:scale-[.98];
+    letter-spacing: 0.08em;
+    background-color: var(--brand-primary);
+    color: #0a0a0a;
+  }
+
+  .barber-btn:hover {
+    background-color: var(--brand-strong);
+  }
+
+  /* Botón secundario: solo contorno, para no competir con el principal. */
+  .barber-btn-ghost {
+    @apply inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl px-6
+      text-sm font-bold uppercase transition duration-200 active:scale-[.98];
+    letter-spacing: 0.08em;
+    border: 1px solid var(--bs-line-strong);
+    color: var(--bs-text);
+  }
+
+  .barber-btn-ghost:hover {
+    border-color: var(--brand-primary);
+    background-color: var(--bs-surface-2);
+  }
+}
+
+/*
+ * ——— Retoque de las fotos del negocio ———
+ *
+ * Las fotos llegan con luz y saturación propias; esto las iguala al tema oscuro
+ * sin tocar los archivos: baja un poco el color, sube el contraste y añade un
+ * degradado inferior más viñeta para que la imagen se funda con el fondo y el
+ * texto que va encima se lea. Todo con CSS, sin procesar imágenes.
+ */
+@layer components {
+  .barber-photo-frame {
+    position: relative;
+    overflow: hidden;
+    background-color: var(--bs-surface-2);
+  }
+
+  .barber-photo {
+    display: block;
+    filter: saturate(0.76) contrast(1.09) brightness(0.9);
+    transform: scale(1.01);
+    transition:
+      transform 0.6s cubic-bezier(0.16, 1, 0.3, 1),
+      filter 0.4s ease;
+  }
+
+  /* Degradado hacia el fondo + viñeta suave. No intercepta clics. */
+  .barber-photo-frame::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(
+        to top,
+        rgba(10, 10, 10, 0.7) 0%,
+        rgba(10, 10, 10, 0.14) 40%,
+        rgba(10, 10, 10, 0) 68%
+      ),
+      radial-gradient(120% 88% at 50% 42%, rgba(10, 10, 10, 0) 46%, rgba(10, 10, 10, 0.5) 100%);
+  }
+
+  /* Acercamiento muy leve al pasar el cursor; el color recupera algo de vida. */
+  .barber-photo-frame:hover .barber-photo {
+    transform: scale(1.05);
+    filter: saturate(0.92) contrast(1.06) brightness(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .barber-photo,
+  .barber-photo-frame:hover .barber-photo {
+    transform: none;
+  }
+}

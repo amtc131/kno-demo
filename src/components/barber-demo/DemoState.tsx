@@ -1,19 +1,18 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
-import {
-  currentTime,
-  initialActivity,
-  initialAgenda,
-  initialCustomers,
-  initialPublications,
-  serviceById,
-  type ActivityItem,
-  type AgendaEntry,
-  type AttentionKind,
-  type AttentionStatus,
-  type Customer,
-  type Publication,
-  type PublicationStatus,
-} from '@/data/barberDemoData'
+import { useBusiness } from '@/domain/business/BusinessContext'
+import { findService } from '@/domain/business/format'
+import type {
+  ActivityItem,
+  Appointment,
+  AttentionKind,
+  AttentionStatus,
+  BusinessConfig,
+  BusinessId,
+  BusinessService,
+  Customer,
+  Publication,
+  PublicationStatus,
+} from '@/domain/business/types'
 
 export interface RegisterInput {
   name: string
@@ -29,11 +28,18 @@ export interface NewPublication {
 }
 
 interface DemoState {
-  agenda: AgendaEntry[]
+  /** Negocio dueño de todo lo que hay en este estado. */
+  business: BusinessConfig
+  businessId: BusinessId
+  /** Catálogo del negocio, ya acotado: nunca incluye servicios de otro. */
+  services: BusinessService[]
+  serviceById: (serviceId: string) => BusinessService
+
+  agenda: Appointment[]
   customers: Customer[]
   activity: ActivityItem[]
   stats: { attended: number; withAppointment: number; walkIn: number; sales: number }
-  upcoming: AgendaEntry[]
+  upcoming: Appointment[]
   registerAttention: (input: RegisterInput) => void
   changeStatus: (id: string, status: AttentionStatus) => void
 
@@ -75,21 +81,38 @@ function initials(name: string): string {
 }
 
 /**
- * Estado compartido de la demo. Vive en memoria: al recargar vuelve al día de ejemplo.
- * Al registrar una atención se actualizan agenda, clientes, actividad y dashboard a la vez.
+ * Estado operativo de UN negocio: agenda, clientes, actividad y publicaciones.
+ *
+ * Se siembra con `business.seed` y todo lo que crea lleva el `businessId` de ese
+ * negocio, así que los datos no pueden mezclarse con los de otro. Vive en
+ * memoria: al recargar vuelve al día de ejemplo. Cuando exista base de datos,
+ * este provider pasará a leer y escribir filtrando por el mismo `businessId`.
  */
 export function BarberDemoProvider({ children }: { children: ReactNode }) {
-  const [agenda, setAgenda] = useState<AgendaEntry[]>(initialAgenda)
-  const [customers, setCustomers] = useState<Customer[]>(initialCustomers)
-  const [activity, setActivity] = useState<ActivityItem[]>(initialActivity)
-  const [publications, setPublications] = useState<Publication[]>(initialPublications)
+  const business = useBusiness()
+  const businessId = business.id
+  const { seed } = business
 
-  const logActivity = useCallback((text: string) => {
-    // El registro se arma fuera del updater: dentro sería un efecto secundario
-    // y React lo ejecutaría dos veces en desarrollo (StrictMode), duplicándolo.
-    const item: ActivityItem = { id: nextId('act'), time: clock(), text }
-    setActivity((current) => [item, ...current])
-  }, [])
+  // La `key` del provider (ver rutas) reinicia el estado al cambiar de negocio.
+  const [agenda, setAgenda] = useState<Appointment[]>(seed.appointments)
+  const [customers, setCustomers] = useState<Customer[]>(seed.customers)
+  const [activity, setActivity] = useState<ActivityItem[]>(seed.activity)
+  const [publications, setPublications] = useState<Publication[]>(seed.publications)
+
+  const serviceById = useCallback(
+    (serviceId: string) => findService(business, serviceId),
+    [business],
+  )
+
+  const logActivity = useCallback(
+    (text: string) => {
+      // El registro se arma fuera del updater: dentro sería un efecto secundario
+      // y React lo ejecutaría dos veces en desarrollo (StrictMode), duplicándolo.
+      const item: ActivityItem = { id: nextId('act'), businessId, time: clock(), text }
+      setActivity((current) => [item, ...current])
+    },
+    [businessId],
+  )
 
   const registerAttention = useCallback(
     ({ name, phone, serviceId, kind }: RegisterInput) => {
@@ -101,8 +124,9 @@ export function BarberDemoProvider({ children }: { children: ReactNode }) {
       const status: AttentionStatus = kind === 'sin-cita' ? 'ESPERANDO' : 'PROGRAMADA'
 
       // Los objetos se arman fuera de los updaters para que estos sean puros.
-      const entry: AgendaEntry = {
+      const entry: Appointment = {
         id: nextId('atencion'),
+        businessId,
         time,
         customer: cleanName,
         phone,
@@ -124,6 +148,7 @@ export function BarberDemoProvider({ children }: { children: ReactNode }) {
         if (index === -1) {
           const nuevo: Customer = {
             id: newCustomerId,
+            businessId,
             name: cleanName,
             initials: initials(cleanName),
             phone: phone || undefined,
@@ -152,7 +177,7 @@ export function BarberDemoProvider({ children }: { children: ReactNode }) {
           : `Nueva cita registrada para ${cleanName}`,
       )
     },
-    [logActivity],
+    [businessId, serviceById, logActivity],
   )
 
   const changeStatus = useCallback(
@@ -181,6 +206,7 @@ export function BarberDemoProvider({ children }: { children: ReactNode }) {
       // Nace aprobada: el dueño ya la revisó en la vista previa. Falta publicarla.
       const publication: Publication = {
         id,
+        businessId,
         title,
         content,
         imageUrl,
@@ -191,7 +217,7 @@ export function BarberDemoProvider({ children }: { children: ReactNode }) {
       logActivity(`Publicación aprobada: ${title}`)
       return id
     },
-    [logActivity],
+    [businessId, logActivity],
   )
 
   const editPublication = useCallback((id: string, changes: Partial<NewPublication>) => {
@@ -222,6 +248,10 @@ export function BarberDemoProvider({ children }: { children: ReactNode }) {
     const attended = agenda.filter((entry) => entry.status === 'ATENDIDA')
 
     return {
+      business,
+      businessId,
+      services: business.services,
+      serviceById,
       agenda: [...agenda].sort((a, b) => a.time.localeCompare(b.time)),
       customers,
       activity,
@@ -233,7 +263,7 @@ export function BarberDemoProvider({ children }: { children: ReactNode }) {
       },
       // Citas que todavía están por delante en el día.
       upcoming: agenda
-        .filter((entry) => entry.status === 'PROGRAMADA' && entry.time > currentTime)
+        .filter((entry) => entry.status === 'PROGRAMADA' && entry.time > seed.currentTime)
         .sort((a, b) => a.time.localeCompare(b.time)),
       registerAttention,
       changeStatus,
@@ -246,6 +276,10 @@ export function BarberDemoProvider({ children }: { children: ReactNode }) {
       setPublicationStatus,
     }
   }, [
+    business,
+    businessId,
+    seed.currentTime,
+    serviceById,
     agenda,
     customers,
     activity,

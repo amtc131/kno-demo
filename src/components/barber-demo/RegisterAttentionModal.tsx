@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button'
 import { Modal } from '@/components/Modal'
-import { formatMoney, services } from '@/data/barberDemoData'
+import { formatMoney } from '@/domain/business/format'
 import { useBarberDemo } from '@/components/barber-demo/DemoState'
 import { fieldClass, labelClass } from '@/lib/formStyles'
 import { cn } from '@/lib/cn'
-import type { AttentionKind } from '@/data/barberDemoData'
+import type { AttentionKind } from '@/domain/business/types'
 
 interface RegisterAttentionModalProps {
   open: boolean
@@ -17,7 +17,7 @@ interface RegisterAttentionModalProps {
  * El teléfono es opcional a propósito: muchos clientes de barrio no lo dejan.
  */
 export function RegisterAttentionModal({ open, onClose }: RegisterAttentionModalProps) {
-  const { registerAttention } = useBarberDemo()
+  const { registerAttention, services } = useBarberDemo()
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [serviceId, setServiceId] = useState(services[0].id)
@@ -31,7 +31,7 @@ export function RegisterAttentionModal({ open, onClose }: RegisterAttentionModal
     setServiceId(services[0].id)
     setKind('sin-cita')
     setDone(null)
-  }, [open])
+  }, [open, services])
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()

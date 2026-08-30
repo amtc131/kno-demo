@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Button } from '@/components/Button'
 import { Modal } from '@/components/Modal'
 import { useBarberDemo } from '@/components/barber-demo/DemoState'
-import { formatMoney, type Customer } from '@/data/barberDemoData'
+import { formatMoney } from '@/domain/business/format'
+import type { Customer } from '@/domain/business/types'
 
 function HistoryModal({ customer, onClose }: { customer: Customer | null; onClose: () => void }) {
   return (

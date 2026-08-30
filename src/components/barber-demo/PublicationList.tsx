@@ -4,7 +4,9 @@ import { Modal } from '@/components/Modal'
 import { Badge } from '@/components/ui/Badge'
 import { PhotoPlaceholder } from '@/components/PhotoPlaceholder'
 import { useBarberDemo } from '@/components/barber-demo/DemoState'
-import { publicationStatusMeta, relativeTime, type Publication } from '@/data/barberDemoData'
+import { publicationStatusMeta } from '@/components/barber-demo/labels'
+import { relativeTime } from '@/domain/business/format'
+import type { Publication } from '@/domain/business/types'
 import { fieldClass, labelClass } from '@/lib/formStyles'
 
 function StatusBadge({ publication }: { publication: Publication }) {
