@@ -40,8 +40,14 @@ export interface BusinessProduct extends TenantRecord {
 export interface GalleryPhoto {
   label: string
   /**
-   * Archivo real de la foto, servido desde `public/`. Mientras sea undefined se
-   * pinta el marcador con degradado (`from`/`to`).
+   * Texto alternativo. Si falta se usa `label`, que es lo que hacían todas las
+   * fotos antes de que la galería pudiera venir de la API con su propio `alt`.
+   */
+  alt?: string
+  /**
+   * Archivo real de la foto, servido desde `public/` o por el servicio de
+   * imágenes. Mientras sea undefined se pinta el marcador con degradado
+   * (`from`/`to`).
    */
   src?: string
   /**

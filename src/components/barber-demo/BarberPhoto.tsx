@@ -35,7 +35,7 @@ export function BarberPhoto({
       <div className={cn('barber-photo-frame', className)}>
         <img
           src={file}
-          alt={photo.label}
+          alt={photo.alt ?? photo.label}
           loading={eager ? 'eager' : 'lazy'}
           decoding="async"
           style={photo.focus ? { objectPosition: photo.focus } : undefined}

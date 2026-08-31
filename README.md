@@ -291,7 +291,7 @@ make down
 
 | Servicio | Puerto | Endpoints |
 | --- | --- | --- |
-| api | 8081 | `GET /health`, `GET /api/v1/businesses/{slug}` — lee de PostgreSQL |
+| api | 8081 | `GET /health`, `GET /api/v1/businesses/{slug}`, `GET /api/v1/businesses/{slug}/gallery` — lee de PostgreSQL |
 | bot | 8082 | `GET /health`, `POST /api/v1/messages/test` |
 | image | 8083 | `GET /health`, `POST /api/v1/images` (multipart: `businessId`, `image`), `GET /api/v1/businesses/{businessId}/images`, `GET /api/v1/images/{businessId}/{imageId}/{archivo}` |
 | postgres | 5432 | usuario/clave/base: `kno` |
@@ -322,6 +322,28 @@ cd services/bot && go run .     # bot e image no necesitan base
 
 `make ci` corre lo mismo que GitHub Actions: build del frontend, `go vet`, `go test`
 y `go build` de los cuatro módulos.
+
+### Galería
+
+`gallery_items` es la capa editorial sobre `images`: qué enseña el negocio, con
+qué título y en qué orden. La API la sirve ya unida a sus imágenes, así que la
+sección "Trabajos" se resuelve con una sola petición:
+
+```bash
+curl http://localhost:8081/api/v1/businesses/yin-barber/gallery
+```
+
+Solo devuelve `published = true`, ordenado por `position`.
+
+Para sembrar una galería de desarrollo con imágenes reales:
+
+```bash
+./infrastructure/seed-gallery.sh yin-barber foto1.jpg foto2.jpg
+```
+
+`images` guarda **rutas** (`yin-barber/abc123/image.webp`), no URLs. La dirección
+pública se compone al responder con `IMAGE_PUBLIC_BASE_URL`, de modo que pasar de
+localhost a un CDN no obliga a reescribir ninguna fila.
 
 ### Imágenes
 

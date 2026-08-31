@@ -257,11 +257,14 @@ export const yinBarber: BusinessConfig = {
   hero: {
     title: 'Estilo que habla por ti.',
     subtitle: 'Cortes, barba y cuidado personal para que salgas con el estilo que buscas.',
+    /*
+     * Sin `src`: la foto que había aquí se borró del repositorio y apuntar a un
+     * archivo inexistente pintaba una imagen rota en cada carga. El marcador con
+     * degradado es el estado que el diseño ya contempla. `focus` se va con ella:
+     * solo tiene sentido al recortar una foto real.
+     */
     photo: {
       label: 'Yin Barber',
-      src: '/imagenes/barbero.png',
-      // La figura está descentrada a la derecha: sin esto se le corta el brazo.
-      focus: '62% 50%',
       from: '#2a2a2a',
       to: '#5a5248',
       icon: '💈',
@@ -272,39 +275,20 @@ export const yinBarber: BusinessConfig = {
   products,
 
   /*
-   * Fotos del negocio. Los degradados `from`/`to` siguen aquí como respaldo: si
-   * una foto falta o todavía no existe, la tarjeta cae en el marcador en lugar
-   * de romperse. Para añadir más, basta con otra entrada con su `src`.
+   * Galería local. Solo es el respaldo temporal de la sección "Trabajos": lo
+   * que se muestra normalmente sale de la API (ver `useGallery`).
+   *
+   * Ninguna entrada lleva `src` a propósito. Las fotos que había aquí se
+   * borraron del repositorio, y apuntar a archivos inexistentes pintaba
+   * imágenes rotas; sin `src`, cada tarjeta cae en el marcador con degradado,
+   * que es el estado que el diseño ya contempla. Cuando el negocio vuelva a
+   * tener fotos, entran por la API, no por este archivo.
    */
   gallery: [
-    {
-      label: 'Corte moderno',
-      src: '/imagenes/yin_corte_1_mod.jpeg',
-      from: '#1c1c1c',
-      to: '#454545',
-      icon: '💈',
-    },
-    {
-      label: 'Nuestro espacio',
-      src: '/imagenes/cilla.jpeg',
-      from: '#141414',
-      to: '#383838',
-      icon: '🪑',
-    },
-    {
-      label: 'Corte de cabello',
-      src: '/imagenes/corte_2.jpeg',
-      from: '#221a11',
-      to: '#4d3a23',
-      icon: '✂️',
-    },
-    {
-      label: 'Barba y corte',
-      src: '/imagenes/corte_3.jpeg',
-      from: '#1a1815',
-      to: '#484038',
-      icon: '🧔',
-    },
+    { label: 'Corte moderno', from: '#1c1c1c', to: '#454545', icon: '💈' },
+    { label: 'Nuestro espacio', from: '#141414', to: '#383838', icon: '🪑' },
+    { label: 'Corte de cabello', from: '#221a11', to: '#4d3a23', icon: '✂️' },
+    { label: 'Barba y corte', from: '#1a1815', to: '#484038', icon: '🧔' },
   ],
 
   promotions: {
