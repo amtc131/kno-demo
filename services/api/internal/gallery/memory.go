@@ -39,6 +39,19 @@ func (r *MemoryRepository) Create(_ context.Context, item Item) error {
 	if item.UpdatedAt.IsZero() {
 		item.UpdatedAt = now
 	}
+
+	/*
+	 * Imita el JOIN con images: en PostgreSQL las rutas y dimensiones no las
+	 * escribe quien crea el elemento, sino que salen de la fila de la imagen.
+	 * Aquí se derivan del mismo diseño fijo del almacenamiento para que el
+	 * handler reciba lo mismo con uno u otro repositorio.
+	 */
+	if item.ImagePath == "" {
+		item.ImagePath = item.BusinessID + "/" + item.ImageID + "/image.webp"
+		item.ThumbnailPath = item.BusinessID + "/" + item.ImageID + "/thumbnail.webp"
+		item.Width, item.Height = 800, 600
+	}
+
 	r.byBusiness[item.BusinessID] = append(r.byBusiness[item.BusinessID], item)
 	return nil
 }
@@ -96,3 +109,51 @@ func (r *MemoryRepository) ByID(_ context.Context, businessID, galleryItemID str
 }
 
 var _ Repository = (*MemoryRepository)(nil)
+
+func (r *MemoryRepository) Update(
+	_ context.Context,
+	businessID, galleryItemID string,
+	changes Changes,
+) (Item, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Siempre dentro del negocio indicado: nunca se busca solo por id.
+	for i, item := range r.byBusiness[businessID] {
+		if item.GalleryItemID != galleryItemID {
+			continue
+		}
+
+		if changes.Title != nil {
+			item.Title = *changes.Title
+		}
+		if changes.AltText != nil {
+			item.AltText = *changes.AltText
+		}
+		if changes.Position != nil {
+			item.Position = *changes.Position
+		}
+		if changes.Published != nil {
+			item.Published = *changes.Published
+		}
+		item.UpdatedAt = time.Now().UTC()
+
+		r.byBusiness[businessID][i] = item
+		return item, nil
+	}
+	return Item{}, ErrNotFound
+}
+
+func (r *MemoryRepository) Delete(_ context.Context, businessID, galleryItemID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for i, item := range r.byBusiness[businessID] {
+		if item.GalleryItemID == galleryItemID {
+			r.byBusiness[businessID] = append(
+				r.byBusiness[businessID][:i], r.byBusiness[businessID][i+1:]...)
+			return nil
+		}
+	}
+	return ErrNotFound
+}

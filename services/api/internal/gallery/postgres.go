@@ -141,3 +141,52 @@ func scan(s scanner) (Item, error) {
 }
 
 var _ Repository = (*PostgresRepository)(nil)
+
+func (r *PostgresRepository) Update(
+	ctx context.Context,
+	businessID, galleryItemID string,
+	changes Changes,
+) (Item, error) {
+	/*
+	 * COALESCE deja intacto lo que no venga: los parámetros nulos (punteros
+	 * nil) no pisan la columna. Así una sola sentencia sirve para cualquier
+	 * combinación de campos sin construir SQL dinámico.
+	 *
+	 * El WHERE lleva siempre las dos columnas: sin business_id, un id de otro
+	 * negocio sería editable.
+	 */
+	const query = `
+		UPDATE gallery_items
+		   SET title     = COALESCE($3, title),
+		       alt_text  = COALESCE($4, alt_text),
+		       position  = COALESCE($5, position),
+		       published = COALESCE($6, published),
+		       updated_at = now()
+		 WHERE business_id = $1 AND gallery_item_id = $2`
+
+	tag, err := r.pool.Exec(ctx, query, businessID, galleryItemID,
+		changes.Title, changes.AltText, changes.Position, changes.Published)
+	if err != nil {
+		return Item{}, fmt.Errorf("gallery: no se pudo actualizar: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return Item{}, ErrNotFound
+	}
+
+	// Se relee para devolver el elemento con los datos de su imagen.
+	return r.ByID(ctx, businessID, galleryItemID)
+}
+
+func (r *PostgresRepository) Delete(ctx context.Context, businessID, galleryItemID string) error {
+	// Solo desaparece el elemento de la galería; la fila de images se queda.
+	const query = `DELETE FROM gallery_items WHERE business_id = $1 AND gallery_item_id = $2`
+
+	tag, err := r.pool.Exec(ctx, query, businessID, galleryItemID)
+	if err != nil {
+		return fmt.Errorf("gallery: no se pudo eliminar: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

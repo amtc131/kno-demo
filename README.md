@@ -291,7 +291,7 @@ make down
 
 | Servicio | Puerto | Endpoints |
 | --- | --- | --- |
-| api | 8081 | `GET /health`, `GET /api/v1/businesses/{slug}`, `GET /api/v1/businesses/{slug}/gallery` — lee de PostgreSQL |
+| api | 8081 | `GET /health`, `GET /api/v1/businesses/{slug}`, `GET /api/v1/businesses/{slug}/gallery`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/me` |
 | bot | 8082 | `GET /health`, `POST /api/v1/messages/test` |
 | image | 8083 | `GET /health`, `POST /api/v1/images` (multipart: `businessId`, `image`), `GET /api/v1/businesses/{businessId}/images`, `GET /api/v1/images/{businessId}/{imageId}/{archivo}` |
 | postgres | 5432 | usuario/clave/base: `kno` |
@@ -323,6 +323,51 @@ cd services/bot && go run .     # bot e image no necesitan base
 `make ci` corre lo mismo que GitHub Actions: build del frontend, `go vet`, `go test`
 y `go build` de los cuatro módulos.
 
+### Autenticación
+
+Sesión con cookie **HttpOnly**; el token es opaco y en `sessions` solo se guarda
+su SHA-256. Sin JWT y sin Redis.
+
+```bash
+# 1. Crear el dueño (imprime la contraseña UNA vez; no queda escrita en ningún sitio)
+docker compose exec api /usr/local/bin/seeduser \
+    -email=dueno@yin-barber.mx -business=yin-barber
+
+# 2. Iniciar sesión y consultar la identidad
+curl -c cookies.txt -X POST -H "Content-Type: application/json" \
+     -d '{"email":"dueno@yin-barber.mx","password":"..."}' \
+     http://localhost:8081/api/v1/auth/login
+curl -b cookies.txt http://localhost:8081/api/v1/me
+curl -b cookies.txt -X POST http://localhost:8081/api/v1/auth/logout
+```
+
+Para fijar la contraseña en vez de generarla: `SEED_PASSWORD=... docker compose exec -e SEED_PASSWORD api ...`.
+
+**CSRF**: el login emite además `kno_csrf`, una cookie *legible* por JavaScript.
+Toda escritura autenticada debe repetir su valor en `X-CSRF-Token`; el servidor
+lo compara con el token guardado junto a la sesión. `GET`/`HEAD`/`OPTIONS` no lo
+necesitan.
+
+```bash
+curl -b cookies.txt -X POST -H "X-CSRF-Token: $(grep kno_csrf cookies.txt | awk '{print $NF}')" \
+     http://localhost:8081/api/v1/auth/logout
+```
+
+**Rate limiting**: el login se limita por IP y por email. Al agotarse, `429` con
+un cuerpo idéntico en ambos casos. Es **en memoria y por instancia**: con varias
+réplicas habrá que sustituirlo por un contador compartido.
+
+| Variable | Defecto | Nota |
+| --- | --- | --- |
+| `SESSION_TTL` | `24h` | |
+| `SESSION_COOKIE_SECURE` | `false` | **`true` en producción** |
+| `LOGIN_RATE_WINDOW` | `15m` | |
+| `LOGIN_RATE_IP_ATTEMPTS` | `20` | fallos por IP |
+| `LOGIN_RATE_EMAIL_ATTEMPTS` | `5` | fallos por cuenta |
+| `TRUSTED_PROXIES` | `0` | `0` ignora `X-Forwarded-For`. Detrás de un balanceador o CDN, cuántos proxies hay delante |
+
+Los endpoints públicos —negocio, galería e imágenes— **no** requieren sesión.
+
 ### Galería
 
 `gallery_items` es la capa editorial sobre `images`: qué enseña el negocio, con
@@ -334,6 +379,19 @@ curl http://localhost:8081/api/v1/businesses/yin-barber/gallery
 ```
 
 Solo devuelve `published = true`, ordenado por `position`.
+
+**Administración** (sesión + `CanManage`; las escrituras además con CSRF):
+
+```
+GET    /api/v1/admin/businesses/{businessId}/gallery                  publicados y borradores
+POST   /api/v1/admin/businesses/{businessId}/gallery                  201
+PATCH  /api/v1/admin/businesses/{businessId}/gallery/{galleryItemId}  200
+DELETE /api/v1/admin/businesses/{businessId}/gallery/{galleryItemId}  204
+```
+
+`PATCH` acepta `title`, `altText`, `position` y `published`; lo que no se envía
+no se toca. `DELETE` quita el elemento de la galería pero **no** borra la imagen
+ni su fila en `images`.
 
 Para sembrar una galería de desarrollo con imágenes reales:
 

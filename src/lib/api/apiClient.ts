@@ -1,8 +1,8 @@
 /**
  * Cliente HTTP de la API de KNO.
  *
- * Único punto que sabe dónde vive el backend y cómo se ven sus errores. Ningún
- * componente llama a `fetch` ni conoce una URL de servidor.
+ * Único punto que sabe dónde vive el backend, cómo se autentica y cómo se ven
+ * sus errores. Ningún componente llama a `fetch` ni conoce una URL de servidor.
  */
 
 /** URL base de la API. Vacío = API no configurada (ver `isApiConfigured`). */
@@ -10,6 +10,10 @@ const BASE_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')
 
 /** Corta la petición si la API no responde: la UI no debe quedarse colgada. */
 const TIMEOUT_MS = 5000
+
+/** Cookie que el backend emite para el doble envío CSRF. Es legible a propósito. */
+const CSRF_COOKIE = 'kno_csrf'
+const CSRF_HEADER = 'X-CSRF-Token'
 
 /**
  * ¿Hay API configurada?
@@ -45,19 +49,64 @@ export class ApiError extends Error {
   }
 }
 
-interface RequestOptions {
-  /** Permite cancelar desde quien llama (por ejemplo, al desmontar). */
-  signal?: AbortSignal
+/** 401: no hay sesión, o caducó. Quien lo reciba debe mandar al login. */
+export class ApiUnauthorizedError extends ApiError {
+  constructor() {
+    super('No hay sesión activa', 401)
+    this.name = 'ApiUnauthorizedError'
+  }
 }
 
 /**
- * GET a la API, con timeout propio.
- *
- * Devuelve el JSON tipado o lanza `ApiNotFoundError` / `ApiError`. Distinguir
- * ambos es lo que permite que la UI muestre "no encontrado" y "no se pudo
- * cargar" de forma distinta.
+ * 403: hay sesión, pero no permiso (o falta el token CSRF). No es motivo para
+ * cerrar la sesión: el usuario sigue siendo quien dice ser.
  */
-export async function apiGet<T>(path: string, options: RequestOptions = {}): Promise<T> {
+export class ApiForbiddenError extends ApiError {
+  constructor() {
+    super('No tienes permiso para esta operación', 403)
+    this.name = 'ApiForbiddenError'
+  }
+}
+
+/**
+ * Lee el token CSRF de la cookie.
+ *
+ * `kno_csrf` es legible desde JavaScript a propósito: el servidor la compara
+ * con la cabecera. La cookie de sesión (`kno_session`) es HttpOnly y aquí no se
+ * lee nunca — ni se puede.
+ */
+export function readCsrfToken(): string {
+  if (typeof document === 'undefined') return ''
+
+  const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${CSRF_COOKIE}=([^;]*)`))
+  return match ? decodeURIComponent(match[1]) : ''
+}
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
+
+/** Los métodos que cambian estado son los que necesitan token CSRF. */
+function needsCsrf(method: Method): boolean {
+  return method !== 'GET'
+}
+
+interface RequestOptions {
+  /** Permite cancelar desde quien llama (por ejemplo, al desmontar). */
+  signal?: AbortSignal
+  /** Cuerpo JSON. Solo para métodos que lo admiten. */
+  body?: unknown
+}
+
+/**
+ * Petición a la API, con timeout propio.
+ *
+ * Siempre con `credentials: 'include'`: la sesión viaja en cookie y el
+ * navegador no la envía a otro origen sin este permiso explícito.
+ *
+ * Devuelve el JSON tipado (o `undefined` si la respuesta no trae cuerpo) y
+ * lanza el error concreto: distinguir 401, 403, 404 y el resto es lo que
+ * permite que la UI reaccione distinto a cada uno.
+ */
+async function request<T>(method: Method, path: string, options: RequestOptions = {}): Promise<T> {
   if (!isApiConfigured()) {
     throw new ApiError('VITE_API_URL no está configurada')
   }
@@ -69,21 +118,36 @@ export async function apiGet<T>(path: string, options: RequestOptions = {}): Pro
   const onExternalAbort = () => controller.abort()
   options.signal?.addEventListener('abort', onExternalAbort)
 
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
+  if (needsCsrf(method)) {
+    headers[CSRF_HEADER] = readCsrfToken()
+  }
+
   try {
     const response = await fetch(`${BASE_URL}${path}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
+      method,
+      headers,
+      // La sesión es una cookie: sin esto el navegador no la manda.
+      credentials: 'include',
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: controller.signal,
     })
 
-    if (response.status === 404) {
-      throw new ApiNotFoundError(path)
-    }
+    if (response.status === 401) throw new ApiUnauthorizedError()
+    if (response.status === 403) throw new ApiForbiddenError()
+    if (response.status === 404) throw new ApiNotFoundError(path)
     if (!response.ok) {
       throw new ApiError(`La API respondió ${response.status}`, response.status)
     }
 
-    return (await response.json()) as T
+    // 204 y respuestas vacías (DELETE, logout) no traen JSON que leer.
+    if (response.status === 204) return undefined as T
+
+    const text = await response.text()
+    return (text ? JSON.parse(text) : undefined) as T
   } catch (error) {
     if (error instanceof ApiNotFoundError || error instanceof ApiError) {
       throw error
@@ -94,4 +158,20 @@ export async function apiGet<T>(path: string, options: RequestOptions = {}): Pro
     clearTimeout(timer)
     options.signal?.removeEventListener('abort', onExternalAbort)
   }
+}
+
+export function apiGet<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return request<T>('GET', path, options)
+}
+
+export function apiPost<T>(path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+  return request<T>('POST', path, { ...options, body })
+}
+
+export function apiPatch<T>(path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+  return request<T>('PATCH', path, { ...options, body })
+}
+
+export function apiDelete<T = void>(path: string, options: RequestOptions = {}): Promise<T> {
+  return request<T>('DELETE', path, options)
 }

@@ -27,8 +27,17 @@ func WithCORS(allowedOrigins []string, next http.Handler) http.Handler {
 			// El origen depende de la petición: sin esto, una caché podría
 			// servir la cabecera de un origen a otro distinto.
 			w.Header().Add("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			// Deben estar TODOS los métodos que la API expone: el navegador
+			// bloquea en el preflight cualquiera que no aparezca aquí, aunque el
+			// endpoint exista y responda.
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+			// X-CSRF-Token debe estar permitido o el preflight rechazará las
+			// escrituras autenticadas.
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token")
+			// La sesión viaja en cookie, así que el navegador necesita permiso
+			// explícito para enviarla. Solo es válido con un origen concreto,
+			// nunca con comodín: por eso la lista es de orígenes exactos.
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Access-Control-Max-Age", "600")
 		}
 

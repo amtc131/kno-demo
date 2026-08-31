@@ -98,8 +98,8 @@ func (h *Handler) toResponse(items []Item) []ItemResponse {
 			ID:           item.GalleryItemID,
 			Title:        item.Title,
 			AltText:      item.AltText,
-			ImageURL:     h.imageURL(item.ImagePath),
-			ThumbnailURL: h.imageURL(item.ThumbnailPath),
+			ImageURL:     imageURL(h.imageBaseURL, item.ImagePath),
+			ThumbnailURL: imageURL(h.imageBaseURL, item.ThumbnailPath),
 			Width:        item.Width,
 			Height:       item.Height,
 			Position:     item.Position,
@@ -108,10 +108,12 @@ func (h *Handler) toResponse(items []Item) []ItemResponse {
 	return out
 }
 
-// imageURL compone la dirección pública a partir de la ruta guardada.
-func (h *Handler) imageURL(path string) string {
+// imageURL compone la dirección pública a partir de la ruta guardada. Está
+// aquí, y no en el modelo, porque el prefijo depende del entorno y solo se
+// conoce al responder. Lo comparten la vista pública y la administrativa.
+func imageURL(base, path string) string {
 	if path == "" {
 		return ""
 	}
-	return h.imageBaseURL + "/api/v1/images/" + path
+	return base + "/api/v1/images/" + path
 }

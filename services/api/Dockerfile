@@ -11,7 +11,8 @@ COPY services/api/ services/api/
 
 # Binario estático: la imagen final no necesita libc ni toolchain.
 RUN cd services/api \
-    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/api .
+    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/api . \
+    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/seeduser ./cmd/seeduser
 
 # Runtime
 FROM alpine:3.20
@@ -20,6 +21,9 @@ RUN apk add --no-cache ca-certificates \
     && adduser -D -u 10001 kno
 
 COPY --from=build /out/api /usr/local/bin/api
+# Herramienta de desarrollo para crear el primer dueño. No es el entrypoint:
+# se invoca con `docker compose run --rm --entrypoint /usr/local/bin/seeduser api`.
+COPY --from=build /out/seeduser /usr/local/bin/seeduser
 
 USER kno
 EXPOSE 8081

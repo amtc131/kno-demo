@@ -32,6 +32,18 @@ services:
       # Host desde el que el navegador pide las imágenes. Solo se usa al
       # componer respuestas: la base guarda rutas, no URLs.
       IMAGE_PUBLIC_BASE_URL: ${IMAGE_PUBLIC_BASE_URL:-http://localhost:8083}
+      # Sesión. En desarrollo se sirve por http://localhost, así que la cookie
+      # no puede exigir HTTPS; en producción, SESSION_COOKIE_SECURE=true.
+      SESSION_TTL: ${SESSION_TTL:-24h}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      # Intentos de login permitidos dentro de la ventana. En memoria y por
+      # instancia: ver auth.RateLimiter.
+      LOGIN_RATE_WINDOW: ${LOGIN_RATE_WINDOW:-15m}
+      LOGIN_RATE_IP_ATTEMPTS: ${LOGIN_RATE_IP_ATTEMPTS:-20}
+      LOGIN_RATE_EMAIL_ATTEMPTS: ${LOGIN_RATE_EMAIL_ATTEMPTS:-5}
+      # 0 = el servicio se expone directo, así que X-Forwarded-For se ignora.
+      # Detrás de un balanceador o CDN, indicar cuántos proxies hay delante.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-0}
     ports:
       - "8081:8081"
     depends_on:

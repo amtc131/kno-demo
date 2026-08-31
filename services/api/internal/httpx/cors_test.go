@@ -3,6 +3,7 @@ package httpx
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -95,5 +96,66 @@ func TestCORSIgnoraComodin(t *testing.T) {
 
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
 		t.Errorf("el comodín no debe habilitar orígenes arbitrarios, se obtuvo %q", got)
+	}
+}
+
+// El preflight debe permitir la cabecera CSRF y las credenciales, o el
+// navegador bloqueará toda escritura autenticada.
+func TestCORSPermiteCabeceraCSRFYCredenciales(t *testing.T) {
+	req := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/logout", nil)
+	req.Header.Set("Origin", allowedOrigin)
+	req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	req.Header.Set("Access-Control-Request-Headers", "X-CSRF-Token")
+
+	rec := httptest.NewRecorder()
+	corsHandler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, se esperaba 204", rec.Code)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(got, "X-CSRF-Token") {
+		t.Errorf("Allow-Headers = %q, falta X-CSRF-Token", got)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+		t.Errorf("Allow-Credentials = %q", got)
+	}
+	// Con credenciales, el origen NUNCA puede ser comodín.
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != allowedOrigin {
+		t.Errorf("Allow-Origin = %q, debe ser el origen exacto", got)
+	}
+}
+
+// Un origen no permitido tampoco recibe permiso para enviar credenciales.
+func TestCORSOrigenAjenoNoRecibeCredenciales(t *testing.T) {
+	req := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/logout", nil)
+	req.Header.Set("Origin", "https://sitio-ajeno.example")
+	req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+
+	rec := httptest.NewRecorder()
+	corsHandler().ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+		t.Errorf("Allow-Credentials = %q, no debería estar", got)
+	}
+}
+
+/*
+ * Los métodos anunciados deben cubrir todo lo que la API expone. Faltaban PATCH
+ * y DELETE, y el navegador bloqueaba las operaciones administrativas de galería
+ * en el preflight aunque el endpoint funcionara con curl.
+ */
+func TestCORSAnunciaLosMetodosDeEscritura(t *testing.T) {
+	req := httptest.NewRequest(http.MethodOptions, "/api/v1/admin/businesses/x/gallery/y", nil)
+	req.Header.Set("Origin", allowedOrigin)
+	req.Header.Set("Access-Control-Request-Method", http.MethodPatch)
+
+	rec := httptest.NewRecorder()
+	corsHandler().ServeHTTP(rec, req)
+
+	allowed := rec.Header().Get("Access-Control-Allow-Methods")
+	for _, method := range []string{"GET", "POST", "PATCH", "DELETE", "OPTIONS"} {
+		if !strings.Contains(allowed, method) {
+			t.Errorf("Allow-Methods = %q, falta %s", allowed, method)
+		}
 	}
 }

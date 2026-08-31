@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/amtc131/kno-demo/services/api/internal/auth"
 	"github.com/amtc131/kno-demo/services/api/internal/business"
 	"github.com/amtc131/kno-demo/services/api/internal/config"
 	"github.com/amtc131/kno-demo/services/api/internal/db"
@@ -48,15 +49,39 @@ func run() error {
 
 	repo := business.NewPostgresRepository(pool)
 
+	authService := auth.NewService(
+		auth.NewPostgresRepository(pool),
+		cfg.SessionTTL,
+		cfg.BcryptCost,
+	)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", httpx.Health(cfg.ServiceName, map[string]httpx.CheckFunc{
 		// Estado real, no una bandera de configuración: si la base cae con el
 		// servicio ya en marcha, /health pasa a 503.
 		"database": repo.Ping,
 	}))
+	// Endpoints públicos: no pasan por el middleware de autenticación.
 	business.NewHandler(repo, logger).Register(mux)
-	gallery.NewHandler(gallery.NewPostgresRepository(pool), repo, cfg.ImageBaseURL, logger).
-		Register(mux)
+	galleryRepo := gallery.NewPostgresRepository(pool)
+	gallery.NewHandler(galleryRepo, repo, cfg.ImageBaseURL, logger).Register(mux)
+
+	// Autenticación: solo el login queda abierto (es el que crea la sesión);
+	// /me exige sesión y logout exige además token CSRF. Ver auth.Handler.Register.
+	auth.NewHandler(
+		authService,
+		auth.CookieOptions{Secure: cfg.SessionCookieSecure, TTL: cfg.SessionTTL},
+		auth.RateLimits{
+			// En memoria y por instancia: ver el comentario de RateLimiter.
+			ByIP:           auth.NewRateLimiter(cfg.LoginRateIPAttempts, cfg.LoginRateWindow, 0),
+			ByEmail:        auth.NewRateLimiter(cfg.LoginRateEmailAttempts, cfg.LoginRateWindow, 0),
+			TrustedProxies: cfg.TrustedProxies,
+		},
+		logger,
+	).Register(mux)
+
+	// Galería administrativa: sesión + CanManage, y CSRF en lo que escribe.
+	gallery.NewAdminHandler(galleryRepo, authService, cfg.ImageBaseURL, logger).Register(mux)
 
 	handler := httpx.WithCORS(cfg.AllowedOrigins, httpx.WithLogging(logger, mux))
 	server := httpx.NewServer(cfg.Addr, handler)

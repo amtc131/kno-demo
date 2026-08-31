@@ -122,6 +122,70 @@ CREATE TABLE IF NOT EXISTS gallery_items (
 CREATE INDEX IF NOT EXISTS gallery_items_business_published_position_idx
     ON gallery_items (business_id, published, position);
 
+/*
+ * Usuarios que administran negocios.
+ *
+ * El email se guarda ya normalizado (minúsculas, sin espacios) y además hay un
+ * índice único sobre lower(email): la normalización es del código, la garantía
+ * es de la base.
+ */
+CREATE TABLE IF NOT EXISTS users (
+    id            TEXT PRIMARY KEY,
+    email         TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    active        BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_idx ON users (lower(email));
+
+/*
+ * Qué negocios administra cada usuario.
+ *
+ * Hoy solo existe el rol `owner`. El CHECK documenta los roles válidos y evita
+ * erratas; añadir `staff` más adelante es un ALTER, no un rediseño.
+ */
+CREATE TABLE IF NOT EXISTS business_memberships (
+    business_id TEXT NOT NULL REFERENCES businesses (id) ON DELETE CASCADE,
+    user_id     TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    role        TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (business_id, user_id),
+    CONSTRAINT business_memberships_role_check CHECK (role IN ('owner'))
+);
+
+-- "¿Qué negocios administra este usuario?" es la consulta de /api/v1/me.
+CREATE INDEX IF NOT EXISTS business_memberships_user_idx
+    ON business_memberships (user_id);
+
+/*
+ * Sesiones activas.
+ *
+ * `id` es el SHA-256 del token que viaja en la cookie, nunca el token en sí:
+ * quien lea esta tabla no puede suplantar a nadie.
+ */
+CREATE TABLE IF NOT EXISTS sessions (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    /*
+     * Token CSRF de esta sesión. Va en una cookie legible por JavaScript y el
+     * cliente lo repite en la cabecera X-CSRF-Token; aquí se guarda el valor
+     * bueno. Al estar atado a la sesión, no basta con que un atacante consiga
+     * fijar una cookie en el dominio: tendría que adivinar este valor.
+     */
+    csrf_token TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL
+);
+
+-- Para volúmenes creados antes de que existiera la columna. No destructivo.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS csrf_token TEXT NOT NULL DEFAULT '';
+
+-- Cerrar todas las sesiones de un usuario, y limpiar las caducadas.
+CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions (user_id);
+CREATE INDEX IF NOT EXISTS sessions_expires_at_idx ON sessions (expires_at);
+
 -- Las consultas del panel siempre son "lo de este negocio, por fecha".
 CREATE INDEX IF NOT EXISTS appointments_business_starts_at_idx
     ON appointments (business_id, starts_at);

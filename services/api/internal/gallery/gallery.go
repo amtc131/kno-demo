@@ -55,4 +55,30 @@ type Repository interface {
 	// ListByBusiness incluye lo no publicado; es para el panel del dueño.
 	ListByBusiness(ctx context.Context, businessID string) ([]Item, error)
 	ByID(ctx context.Context, businessID, galleryItemID string) (Item, error)
+	// Update aplica solo los campos presentes en Changes y devuelve el
+	// elemento ya actualizado.
+	Update(ctx context.Context, businessID, galleryItemID string, changes Changes) (Item, error)
+	// Delete retira el elemento de la galería. NO toca la imagen: el archivo y
+	// su fila en la tabla images siguen existiendo, porque la misma imagen
+	// puede tener otros usos.
+	Delete(ctx context.Context, businessID, galleryItemID string) error
+}
+
+/*
+ * Changes son los campos editables de un elemento.
+ *
+ * Punteros a propósito: es la única forma de distinguir "no lo mandaron" de
+ * "lo mandaron con valor cero". Sin esto, published:false y position:0 serían
+ * indistinguibles de omitirlos.
+ */
+type Changes struct {
+	Title     *string
+	AltText   *string
+	Position  *int
+	Published *bool
+}
+
+// IsEmpty dice si no hay nada que cambiar.
+func (c Changes) IsEmpty() bool {
+	return c.Title == nil && c.AltText == nil && c.Position == nil && c.Published == nil
 }

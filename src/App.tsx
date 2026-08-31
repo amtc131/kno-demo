@@ -1,5 +1,8 @@
+import AdminPanelPage from '@/routes/AdminPanelPage'
 import BusinessRoute from '@/routes/BusinessRoute'
 import LandingPage from '@/routes/LandingPage'
+import LoginPage from '@/routes/LoginPage'
+import { AuthProvider } from '@/domain/auth/AuthProvider'
 import { businessRegistry, DEMO_BUSINESS_ID } from '@/domain/business/registry'
 import { slugFromPathname } from '@/domain/business/resolveBusiness'
 import { usePathname } from '@/lib/router'
@@ -16,9 +19,12 @@ export const routes = {
   /** Rutas históricas de la demo. Se conservan para no romper enlaces existentes. */
   legacyDemo: '/demo/barberia',
   legacyDemoSite: '/demo/barberia/pagina',
+  /** Sesión real del dueño. No confundir con /{slug}/panel, que es la demo. */
+  login: '/login',
+  panel: '/panel',
 } as const
 
-/** Sufijo de la ruta del panel: /{slug}/panel */
+/** Sufijo de la ruta del panel de la demo: /{slug}/panel */
 const DASHBOARD_SEGMENT = 'panel'
 
 /** Slug del negocio de la demo, para las rutas históricas. */
@@ -26,6 +32,19 @@ const demoSlug = businessRegistry.find((b) => b.id === DEMO_BUSINESS_ID)?.slug ?
 
 export default function App() {
   const pathname = usePathname()
+
+  /*
+   * Login y panel son las únicas rutas con sesión, así que solo ellas montan el
+   * AuthProvider: las páginas públicas no deben preguntar por la identidad del
+   * visitante ni gastar una petición en ello.
+   */
+  if (pathname === routes.login || pathname === routes.panel) {
+    return (
+      <AuthProvider>
+        {pathname === routes.login ? <LoginPage /> : <AdminPanelPage />}
+      </AuthProvider>
+    )
+  }
 
   // — Rutas históricas de la demo, para que los enlaces publicados sigan vivos —
   if (pathname === routes.legacyDemoSite) {

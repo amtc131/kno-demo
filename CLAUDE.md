@@ -54,6 +54,14 @@ Alias frontend: `@/` → `src/`. Módulos Go: `github.com/amtc131/kno-demo/...`.
 - Los nombres `Barber*` en `components/barber-demo/` son históricos y genéricos por dentro.
   No renombrarlos sin motivo.
 - Comentarios y textos de UI en español.
+- **Auth**: sesión en cookie HttpOnly; en `sessions` se guarda el SHA-256 del token,
+  nunca el token. Toda escritura autenticada se compone
+  `RequireAuth(logger, RequireCSRF(handler))`; los endpoints públicos no se envuelven.
+  Antes de una escritura por negocio, `Service.CanManage(userID, businessID)`.
+  Nunca registrar en log email, contraseña ni token.
+- El rate limiter del login es **en memoria y por instancia**: sustituirlo antes de
+  escalar horizontalmente. La IP sale de `httpx.ClientIP`, que ignora
+  `X-Forwarded-For` salvo que `TRUSTED_PROXIES` lo autorice.
 - En Go: `businessId` obligatorio en toda petición y evento; sin él se responde 400.
   `events.Publisher`, `ai.Provider` y `business.Repository` son las costuras donde
   entrarán Kafka, el modelo real y PostgreSQL. No las saltes.
