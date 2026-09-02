@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/amtc131/kno-demo/services/bot/internal/business"
 )
 
 const (
@@ -16,6 +18,7 @@ const (
 	testAppSecret   = "app-secret-de-prueba"
 	testPhoneID     = "123456789"
 	testFrom        = "5215500000000"
+	testBusinessID  = "yin-barber"
 	// Lo que Graph API debe recibir: sin el 1 heredado de México.
 	testFromEnviado = "525500000000"
 )
@@ -37,7 +40,27 @@ func (c *fakeClient) SendText(_ context.Context, phoneNumberID, to, text string)
 	return c.err
 }
 
+// testBusinesses asocia el número de prueba con un negocio, igual que hace la
+// base en producción.
+func testBusinesses() *business.MemoryRepository {
+	return business.NewMemoryRepository(
+		map[string]business.Business{
+			testPhoneID: {ID: testBusinessID, Slug: testBusinessID, Name: "Yin Barber"},
+		},
+		map[string][]business.Service{
+			testBusinessID: {
+				{ID: "corte", Name: "Corte de cabello básico", PriceCents: 10000, Duration: "30 min"},
+			},
+		},
+	)
+}
+
 func newTestHandler(t *testing.T) (*http.ServeMux, *fakeClient) {
+	t.Helper()
+	return newTestHandlerWith(t, testBusinesses())
+}
+
+func newTestHandlerWith(t *testing.T, businesses business.Repository) (*http.ServeMux, *fakeClient) {
 	t.Helper()
 
 	client := &fakeClient{}
@@ -45,6 +68,7 @@ func newTestHandler(t *testing.T) (*http.ServeMux, *fakeClient) {
 		Config{VerifyToken: testVerifyToken, AppSecret: testAppSecret},
 		client,
 		NewMemoryDeduplicator(DefaultDedupTTL),
+		businesses,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	if err != nil {
@@ -122,7 +146,7 @@ func TestNewHandlerExigeSecretos(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := NewHandler(
 				Config{VerifyToken: tc.verify, AppSecret: tc.secret},
-				&fakeClient{}, dedup, logger,
+				&fakeClient{}, dedup, testBusinesses(), logger,
 			)
 			if err == nil {
 				t.Fatal("se esperaba error: un webhook sin secretos no debe montarse")
@@ -374,5 +398,80 @@ func TestMaskPhoneDejaSoloLosUltimosDigitos(t *testing.T) {
 	}
 	if MaskPhone("123") != "****" {
 		t.Errorf("MaskPhone de un número corto = %q", MaskPhone("123"))
+	}
+}
+
+// El negocio se resuelve por el phone_number_id que trae Meta: con uno
+// conocido, el circuito sigue igual que antes.
+func TestWebhookRespondeConNegocioConocido(t *testing.T) {
+	mux, client := newTestHandlerWith(t, testBusinesses())
+
+	rec := post(mux, textPayload("wamid.negocio", "ping"), "auto")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("código = %d, se esperaba 200: %s", rec.Code, rec.Body.String())
+	}
+	if len(client.calls) != 1 {
+		t.Fatalf("mensajes enviados = %d, se esperaba 1", len(client.calls))
+	}
+	if client.calls[0].text != pongReply {
+		t.Errorf("texto = %q, se esperaba %q", client.calls[0].text, pongReply)
+	}
+}
+
+/*
+ * Un número que no pertenece a ningún negocio se descarta.
+ *
+ * A Meta se le sigue respondiendo 200 —un 4xx provocaría reintentos y acabaría
+ * desactivando el webhook— pero no se envía nada: responder desde un negocio
+ * que no es el suyo sería romper el aislamiento entre tenants.
+ */
+func TestWebhookConNegocioDesconocidoNoResponde(t *testing.T) {
+	vacio := business.NewMemoryRepository(
+		map[string]business.Business{},
+		map[string][]business.Service{},
+	)
+	mux, client := newTestHandlerWith(t, vacio)
+
+	rec := post(mux, textPayload("wamid.sin-negocio", "ping"), "auto")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("código = %d, se esperaba 200: %s", rec.Code, rec.Body.String())
+	}
+	if len(client.calls) != 0 {
+		t.Fatalf("no debía enviarse nada, se enviaron %d mensajes", len(client.calls))
+	}
+}
+
+// Un negocio distinto del que recibió el mensaje no debe poder contestar por él.
+func TestWebhookNoRespondeDesdeOtroNegocio(t *testing.T) {
+	otro := business.NewMemoryRepository(
+		map[string]business.Business{
+			"999999999999999": {ID: "salon-maria", Slug: "salon-maria", Name: "Salón María"},
+		},
+		map[string][]business.Service{},
+	)
+	mux, client := newTestHandlerWith(t, otro)
+
+	rec := post(mux, textPayload("wamid.otro-negocio", "ping"), "auto")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("código = %d, se esperaba 200", rec.Code)
+	}
+	if len(client.calls) != 0 {
+		t.Fatalf("se respondió en nombre de otro negocio: %+v", client.calls)
+	}
+}
+
+func TestNewHandlerExigeRepositorioDeNegocios(t *testing.T) {
+	_, err := NewHandler(
+		Config{VerifyToken: testVerifyToken, AppSecret: testAppSecret},
+		&fakeClient{},
+		NewMemoryDeduplicator(DefaultDedupTTL),
+		nil,
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+	)
+	if err == nil {
+		t.Fatal("se esperaba error: sin repositorio no se puede aislar por negocio")
 	}
 }

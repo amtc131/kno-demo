@@ -6,8 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strings"
 
+	"github.com/amtc131/kno-demo/services/bot/internal/business"
 	"github.com/amtc131/kno-demo/services/bot/internal/httpx"
 )
 
@@ -18,33 +18,13 @@ const WebhookPath = "/webhooks/whatsapp"
 // pocos KB; sin límite, cualquiera podría agotar la memoria del servicio.
 const maxWebhookBytes = 128 << 10
 
-/*
- * Respuestas de la versión 0.
- *
- * Deterministas y sin modelo: esta iteración demuestra el circuito completo
- * (WhatsApp → webhook → bot → WhatsApp). Cuando entre `internal/ai`, lo único
- * que cambia es `Reply`.
- */
-const (
-	defaultReply = "Hola 👋 Soy el asistente de KNO. Por ahora estoy en pruebas."
-	pongReply    = "pong"
-)
-
-// Reply decide qué contestar. "ping" responde "pong" para poder comprobar el
-// circuito de un vistazo; cualquier otra cosa recibe el saludo.
-func Reply(text string) string {
-	if strings.EqualFold(strings.TrimSpace(text), "ping") {
-		return pongReply
-	}
-	return defaultReply
-}
-
 // Handler atiende el webhook de WhatsApp Cloud API.
 type Handler struct {
 	verifyToken string
 	appSecret   string
 	client      Client
 	dedup       MessageDeduplicator
+	businesses  business.Repository
 	logger      *slog.Logger
 }
 
@@ -62,6 +42,7 @@ func NewHandler(
 	cfg Config,
 	client Client,
 	dedup MessageDeduplicator,
+	businesses business.Repository,
 	logger *slog.Logger,
 ) (*Handler, error) {
 	if cfg.VerifyToken == "" || cfg.AppSecret == "" {
@@ -70,12 +51,18 @@ func NewHandler(
 	if client == nil || dedup == nil {
 		return nil, errors.New("whatsapp: el handler necesita cliente y deduplicador")
 	}
+	// Sin repositorio no hay forma de saber de qué negocio es un mensaje, y
+	// responder sin saberlo rompería el aislamiento entre tenants.
+	if businesses == nil {
+		return nil, errors.New("whatsapp: el handler necesita el repositorio de negocios")
+	}
 
 	return &Handler{
 		verifyToken: cfg.VerifyToken,
 		appSecret:   cfg.AppSecret,
 		client:      client,
 		dedup:       dedup,
+		businesses:  businesses,
 		logger:      logger,
 	}, nil
 }
@@ -213,11 +200,48 @@ func (h *Handler) handleMessage(r *http.Request, msg TextMessage) {
 		return
 	}
 
+	/*
+	 * El negocio sale del número que recibió el mensaje: esa es la frontera
+	 * tenant. Si el número no está asociado a ninguno, no se responde y no se
+	 * cae nunca a otro negocio; a Meta ya se le contestó 200, así que no
+	 * reintentará.
+	 */
+	biz, err := h.businesses.ByPhoneNumberID(ctx, msg.PhoneNumberID)
+	if err != nil {
+		if errors.Is(err, business.ErrNotFound) {
+			log.Warn("phone_number_id sin negocio asociado: mensaje descartado")
+			return
+		}
+		log.Error("no se pudo resolver el negocio", slog.String("error", err.Error()))
+		return
+	}
+	log = log.With(slog.String("business_id", biz.ID))
+
+	/*
+	 * El catálogo se lee siempre acotado por business_id. Todavía no se usa
+	 * para responder —Reply sigue siendo determinista—, pero deja el camino
+	 * multi-tenant montado y verificable desde el log.
+	 */
+	services, err := h.businesses.ServicesByBusinessID(ctx, biz.ID)
+	if err != nil {
+		// No corta la respuesta: el circuito ping → pong no depende del
+		// catálogo mientras Reply no lo use.
+		log.Warn("no se pudieron leer los servicios del negocio",
+			slog.String("error", err.Error()))
+	}
+
 	// El texto recibido no se registra: es contenido de un cliente. Solo su
 	// longitud, que sirve para diagnosticar sin guardar la conversación.
-	log.Info("mensaje de WhatsApp recibido", slog.Int("text_length", len(msg.Text)))
+	log.Info("mensaje de WhatsApp recibido",
+		slog.Int("text_length", len(msg.Text)),
+		slog.Int("services", len(services)),
+	)
 
-	if err := h.client.SendText(ctx, msg.PhoneNumberID, NormalizeRecipient(msg.From), Reply(msg.Text)); err != nil {
+	// Reply recibe el contexto ya resuelto: no consulta nada por su cuenta y
+	// solo puede ver el catálogo de este negocio.
+	answer := Reply(ReplyContext{Business: biz, Services: services, Text: msg.Text})
+
+	if err := h.client.SendText(ctx, msg.PhoneNumberID, NormalizeRecipient(msg.From), answer); err != nil {
 		log.Error("no se pudo responder por WhatsApp",
 			slog.String("status", "send_failed"),
 			slog.String("error", err.Error()),

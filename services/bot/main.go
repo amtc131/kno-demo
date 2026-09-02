@@ -13,7 +13,9 @@ import (
 
 	"github.com/amtc131/kno-demo/packages/events"
 	"github.com/amtc131/kno-demo/services/bot/internal/ai"
+	"github.com/amtc131/kno-demo/services/bot/internal/business"
 	"github.com/amtc131/kno-demo/services/bot/internal/config"
+	"github.com/amtc131/kno-demo/services/bot/internal/db"
 	"github.com/amtc131/kno-demo/services/bot/internal/httpx"
 	"github.com/amtc131/kno-demo/services/bot/internal/messaging"
 	"github.com/amtc131/kno-demo/services/bot/internal/whatsapp"
@@ -71,6 +73,17 @@ func run() error {
 			return err
 		}
 
+		/*
+		 * PostgreSQL solo se abre con WhatsApp activo: es lo único que hoy
+		 * necesita base. El bot lee su propio pool en vez de llamar a la API:
+		 * son dos procesos independientes y no debe caerse uno con el otro.
+		 */
+		pool, err := db.Connect(context.Background(), cfg.DatabaseURL, cfg.DBConnectTimeout)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+
 		// Deduplicación en memoria y por instancia: cubre el reenvío de Meta,
 		// no un reinicio. Ver whatsapp.MemoryDeduplicator.
 		webhook, err := whatsapp.NewHandler(
@@ -80,6 +93,7 @@ func run() error {
 			},
 			client,
 			whatsapp.NewMemoryDeduplicator(whatsapp.DefaultDedupTTL),
+			business.NewPostgresRepository(pool),
 			logger,
 		)
 		if err != nil {

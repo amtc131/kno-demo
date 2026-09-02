@@ -5,7 +5,7 @@ WORKDIR /src
 
 # Los go.mod primero: la capa de dependencias solo se invalida si cambian.
 COPY packages/events/go.mod packages/events/
-COPY services/bot/go.mod services/bot/
+COPY services/bot/go.mod services/bot/go.sum services/bot/
 RUN cd services/bot && go mod download
 
 COPY packages/events/ packages/events/

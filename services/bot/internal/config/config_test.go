@@ -82,6 +82,13 @@ func TestLoadWhatsAppActivadoExigeLosSecretos(t *testing.T) {
 	}
 
 	t.Setenv("META_APP_SECRET", "secret")
+	// Con los secretos puestos falta todavía la base: el bot no puede
+	// resolver el negocio de un mensaje sin ella.
+	if _, err := Load(); !errors.Is(err, ErrMissingDatabaseURL) {
+		t.Fatalf("error = %v, se esperaba ErrMissingDatabaseURL", err)
+	}
+
+	t.Setenv("DATABASE_URL", "postgres://kno:kno@localhost:5432/kno?sslmode=disable")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load devolvió error: %v", err)
@@ -100,5 +107,26 @@ func TestLoadRechazaTimeoutDeWhatsAppInvalido(t *testing.T) {
 	t.Setenv("WHATSAPP_HTTP_TIMEOUT", "no-es-una-duracion")
 	if _, err := Load(); err == nil {
 		t.Fatal("se esperaba error con un timeout ilegible")
+	}
+}
+
+// Sin WhatsApp el bot sigue arrancando sin base, como antes de V1.
+func TestLoadSinWhatsAppNoExigeBase(t *testing.T) {
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load devolvió error: %v", err)
+	}
+	if cfg.DatabaseURL != "" {
+		t.Errorf("DatabaseURL = %q, se esperaba vacía", cfg.DatabaseURL)
+	}
+	if cfg.DBConnectTimeout.String() != "10s" {
+		t.Errorf("DBConnectTimeout = %v, se esperaba 10s", cfg.DBConnectTimeout)
+	}
+}
+
+func TestLoadRechazaTimeoutDeConexionInvalido(t *testing.T) {
+	t.Setenv("DB_CONNECT_TIMEOUT", "no-es-una-duracion")
+	if _, err := Load(); err == nil {
+		t.Fatal("se esperaba error con DB_CONNECT_TIMEOUT inválido")
 	}
 }

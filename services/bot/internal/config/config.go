@@ -18,6 +18,11 @@ type Config struct {
 	AIProvider      string
 	ShutdownTimeout time.Duration
 
+	// PostgreSQL. Solo hace falta con WhatsApp activado: el bot resuelve ahí
+	// el negocio al que pertenece cada mensaje.
+	DatabaseURL      string
+	DBConnectTimeout time.Duration
+
 	// WhatsApp Cloud API. Ver WhatsAppConfig.
 	WhatsApp WhatsAppConfig
 }
@@ -46,6 +51,12 @@ type WhatsAppConfig struct {
 	HTTPTimeout time.Duration
 }
 
+// ErrMissingDatabaseURL detiene el arranque cuando el webhook está activo pero
+// no hay base: sin ella no se puede resolver el negocio de un mensaje, y
+// responder sin saber de quién es el número sería romper el aislamiento.
+var ErrMissingDatabaseURL = errors.New(
+	"WHATSAPP_ENABLED=true exige DATABASE_URL: el bot resuelve el negocio por phone_number_id")
+
 // ErrMissingWhatsAppSecrets detiene el arranque cuando la integración está
 // activada pero le falta algún secreto.
 var ErrMissingWhatsAppSecrets = errors.New(
@@ -68,13 +79,26 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	connectTimeout, err := time.ParseDuration(env("DB_CONNECT_TIMEOUT", "10s"))
+	if err != nil {
+		return Config{}, fmt.Errorf("DB_CONNECT_TIMEOUT inválido: %w", err)
+	}
+
+	// Sin WhatsApp el bot sigue funcionando sin base, como hasta ahora.
+	databaseURL := os.Getenv("DATABASE_URL")
+	if whatsapp.Enabled && databaseURL == "" {
+		return Config{}, ErrMissingDatabaseURL
+	}
+
 	return Config{
-		ServiceName:     env("SERVICE_NAME", "kno-bot"),
-		Addr:            ":" + env("PORT", "8082"),
-		LogLevel:        level,
-		AIProvider:      env("AI_PROVIDER", "mock"),
-		ShutdownTimeout: timeout,
-		WhatsApp:        whatsapp,
+		ServiceName:      env("SERVICE_NAME", "kno-bot"),
+		Addr:             ":" + env("PORT", "8082"),
+		LogLevel:         level,
+		AIProvider:       env("AI_PROVIDER", "mock"),
+		ShutdownTimeout:  timeout,
+		DatabaseURL:      databaseURL,
+		DBConnectTimeout: connectTimeout,
+		WhatsApp:         whatsapp,
 	}, nil
 }
 
