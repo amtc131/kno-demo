@@ -157,3 +157,114 @@ describe('deleteGalleryItem', () => {
     )
   })
 })
+
+/**
+ * `File` no es global en Node 18, pero sí existe en `node:buffer`. Se usa el de
+ * ahí para que el FormData conserve el nombre del archivo, como en el navegador.
+ */
+async function fakeFile(
+  name = 'foto.jpg',
+  type = 'image/jpeg',
+  bytes = 'contenido-de-la-imagen',
+): Promise<File> {
+  const { File: NodeFile } = await import('node:buffer')
+  return new NodeFile([bytes], name, { type }) as unknown as File
+}
+
+describe('uploadGalleryItem', () => {
+  it('envía multipart con el archivo y los campos opcionales', async () => {
+    const spy = mockFetch(201, { ...item, title: 'Corte', altText: 'degradado' })
+    const { uploadGalleryItem } = await loadAdmin()
+
+    const file = await fakeFile()
+    await uploadGalleryItem('yin-barber', { file, title: 'Corte', altText: 'degradado' })
+
+    expect(String(spy.mock.calls[0][0])).toBe(
+      'http://localhost:8081/api/v1/admin/businesses/yin-barber/gallery/upload',
+    )
+
+    const init = initOf(spy)
+    expect(init.method).toBe('POST')
+    expect(init.body).toBeInstanceOf(FormData)
+
+    const form = init.body as FormData
+    expect(form.get('title')).toBe('Corte')
+    expect(form.get('altText')).toBe('degradado')
+
+    const sent = form.get('file') as File
+    expect(sent).not.toBeNull()
+    expect(sent.name).toBe('foto.jpg')
+    expect(await sent.text()).toBe('contenido-de-la-imagen')
+  })
+
+  it('no fija Content-Type: el boundary lo pone el navegador', async () => {
+    const spy = mockFetch(201, item)
+    const { uploadGalleryItem } = await loadAdmin()
+
+    await uploadGalleryItem('yin-barber', { file: await fakeFile() })
+
+    const headers = initOf(spy).headers as Record<string, string>
+    expect(headers['Content-Type']).toBeUndefined()
+  })
+
+  it('lleva el token CSRF y la cookie de sesión', async () => {
+    const spy = mockFetch(201, item)
+    const { uploadGalleryItem } = await loadAdmin()
+
+    await uploadGalleryItem('yin-barber', { file: await fakeFile() })
+
+    const init = initOf(spy)
+    expect((init.headers as Record<string, string>)['X-CSRF-Token']).toBe('token-abc')
+    expect(init.credentials).toBe('include')
+  })
+
+  it('omite los campos opcionales vacíos', async () => {
+    const spy = mockFetch(201, item)
+    const { uploadGalleryItem } = await loadAdmin()
+
+    await uploadGalleryItem('yin-barber', { file: await fakeFile(), title: '', altText: '' })
+
+    const form = initOf(spy).body as FormData
+    expect(form.get('title')).toBeNull()
+    expect(form.get('altText')).toBeNull()
+  })
+
+  it('un 201 devuelve el elemento creado como borrador', async () => {
+    mockFetch(201, item)
+    const { uploadGalleryItem } = await loadAdmin()
+
+    const created = await uploadGalleryItem('yin-barber', { file: await fakeFile() })
+
+    expect(created).toEqual(item)
+    expect(created.published).toBe(false)
+  })
+
+  it('propaga el estado de los errores para que la UI los traduzca', async () => {
+    for (const status of [400, 413, 415, 502, 503, 504]) {
+      mockFetch(status, { error: 'algo', message: 'mensaje interno del backend' })
+      const { uploadGalleryItem, ApiError } = await loadAdmin()
+
+      const failure = uploadGalleryItem('yin-barber', { file: await fakeFile() })
+      await expect(failure).rejects.toBeInstanceOf(ApiError)
+      await expect(failure).rejects.toMatchObject({ status })
+    }
+  })
+
+  it('sin sesión lanza ApiUnauthorizedError', async () => {
+    mockFetch(401, { error: 'unauthorized' })
+    const { uploadGalleryItem, ApiUnauthorizedError } = await loadAdmin()
+
+    await expect(
+      uploadGalleryItem('yin-barber', { file: await fakeFile() }),
+    ).rejects.toBeInstanceOf(ApiUnauthorizedError)
+  })
+
+  it('un 403 (CSRF o permiso) no se confunde con falta de sesión', async () => {
+    mockFetch(403, { error: 'csrf_token_invalid' })
+    const { uploadGalleryItem, ApiForbiddenError } = await loadAdmin()
+
+    await expect(
+      uploadGalleryItem('yin-barber', { file: await fakeFile() }),
+    ).rejects.toBeInstanceOf(ApiForbiddenError)
+  })
+})

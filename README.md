@@ -292,7 +292,7 @@ make down
 | Servicio | Puerto | Endpoints |
 | --- | --- | --- |
 | api | 8081 | `GET /health`, `GET /api/v1/businesses/{slug}`, `GET /api/v1/businesses/{slug}/gallery`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/me` |
-| bot | 8082 | `GET /health`, `POST /api/v1/messages/test` |
+| bot | 8082 | `GET /health`, `POST /api/v1/messages/test`, `GET/POST /webhooks/whatsapp` (solo con `WHATSAPP_ENABLED=true`) |
 | image | 8083 | `GET /health`, `POST /api/v1/images` (multipart: `businessId`, `image`), `GET /api/v1/businesses/{businessId}/images`, `GET /api/v1/images/{businessId}/{imageId}/{archivo}` |
 | postgres | 5432 | usuario/clave/base: `kno` |
 
@@ -322,6 +322,57 @@ cd services/bot && go run .     # bot e image no necesitan base
 
 `make ci` corre lo mismo que GitHub Actions: build del frontend, `go vet`, `go test`
 y `go build` de los cuatro módulos.
+
+### WhatsApp (Cloud API de Meta)
+
+El bot puede recibir y responder mensajes reales por **WhatsApp Business Platform
+Cloud API**, la API oficial. No hay automatización de WhatsApp Web ni
+intermediarios: solo HTTP contra Graph API.
+
+Está **desactivado por defecto**. Para encenderlo, en un `.env` local (que ya está
+en `.gitignore`; nunca en el repositorio):
+
+```bash
+WHATSAPP_ENABLED=true
+WHATSAPP_VERIFY_TOKEN=...   # lo inventas tú; se repite en el panel de Meta
+WHATSAPP_ACCESS_TOKEN=...   # token del número de prueba (caduca cada 24 h)
+META_APP_SECRET=...         # App Secret de la app de Meta
+# Opcionales:
+WHATSAPP_GRAPH_API_VERSION=v21.0
+WHATSAPP_HTTP_TIMEOUT=5s
+```
+
+Con `WHATSAPP_ENABLED=true` los tres secretos son obligatorios: si falta alguno el
+servicio **no arranca**, en vez de exponer un webhook que no puede comprobar quién
+lo llama.
+
+**Meta solo entrega webhooks a un endpoint HTTPS público**, y el bot en desarrollo
+escucha en `http://localhost:8082`. Hace falta exponerlo temporalmente con un túnel
+HTTPS (cualquiera sirve: el código no depende de ninguno y el servicio no tiene
+dependencias de túnel). El flujo, una vez levantado el túnel:
+
+1. Arranca el túnel apuntando al puerto **8082** y copia su URL `https://…`.
+2. En el panel de Meta → WhatsApp → Configuración, pon como *Callback URL*
+   `https://…/webhooks/whatsapp` y como *Verify token* el mismo
+   `WHATSAPP_VERIFY_TOKEN`. Meta hará un `GET` y debe recibir el challenge.
+3. Suscribe el campo **messages**.
+4. Añade tu teléfono como destinatario de prueba en el número de prueba de Meta.
+5. Escribe al número de prueba desde WhatsApp: el bot contesta.
+
+En esta versión la respuesta es fija (`ping` → `pong`; cualquier otra cosa recibe un
+saludo). No hay IA todavía: el proveedor de `internal/ai` entra en una iteración
+posterior sustituyendo `whatsapp.Reply`.
+
+Sobre seguridad y reintentos:
+
+- Cada `POST` se valida con `X-Hub-Signature-256` (HMAC-SHA256 con el App Secret)
+  sobre los **bytes crudos** del cuerpo, en tiempo constante. Sin firma → 401; con
+  firma que no cuadra → 403.
+- Todo lo demás se responde **200**, incluidos los eventos que aún no se atienden,
+  los duplicados y los fallos al enviar la respuesta: Meta reintenta ante cualquier
+  no-2xx y acaba desactivando la suscripción si el endpoint falla de forma
+  sostenida.
+- Los reenvíos de Meta se descartan por `message_id` (en memoria, por instancia).
 
 ### Autenticación
 

@@ -1,0 +1,229 @@
+package whatsapp
+
+import (
+	"crypto/subtle"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/amtc131/kno-demo/services/bot/internal/httpx"
+)
+
+// WebhookPath es la ruta que se configura como callback URL en Meta.
+const WebhookPath = "/webhooks/whatsapp"
+
+// maxWebhookBytes acota el cuerpo del webhook. Los payloads de Meta son de unos
+// pocos KB; sin límite, cualquiera podría agotar la memoria del servicio.
+const maxWebhookBytes = 128 << 10
+
+/*
+ * Respuestas de la versión 0.
+ *
+ * Deterministas y sin modelo: esta iteración demuestra el circuito completo
+ * (WhatsApp → webhook → bot → WhatsApp). Cuando entre `internal/ai`, lo único
+ * que cambia es `Reply`.
+ */
+const (
+	defaultReply = "Hola 👋 Soy el asistente de KNO. Por ahora estoy en pruebas."
+	pongReply    = "pong"
+)
+
+// Reply decide qué contestar. "ping" responde "pong" para poder comprobar el
+// circuito de un vistazo; cualquier otra cosa recibe el saludo.
+func Reply(text string) string {
+	if strings.EqualFold(strings.TrimSpace(text), "ping") {
+		return pongReply
+	}
+	return defaultReply
+}
+
+// Handler atiende el webhook de WhatsApp Cloud API.
+type Handler struct {
+	verifyToken string
+	appSecret   string
+	client      Client
+	dedup       MessageDeduplicator
+	logger      *slog.Logger
+}
+
+// Config es lo que el handler necesita del entorno. Los secretos llegan por
+// aquí; el handler no lee variables de entorno.
+type Config struct {
+	VerifyToken string
+	AppSecret   string
+}
+
+// ErrMissingSecrets impide montar un webhook que no pueda autenticar a Meta.
+var ErrMissingSecrets = errors.New("whatsapp: faltan el verify token o el app secret")
+
+func NewHandler(
+	cfg Config,
+	client Client,
+	dedup MessageDeduplicator,
+	logger *slog.Logger,
+) (*Handler, error) {
+	if cfg.VerifyToken == "" || cfg.AppSecret == "" {
+		return nil, ErrMissingSecrets
+	}
+	if client == nil || dedup == nil {
+		return nil, errors.New("whatsapp: el handler necesita cliente y deduplicador")
+	}
+
+	return &Handler{
+		verifyToken: cfg.VerifyToken,
+		appSecret:   cfg.AppSecret,
+		client:      client,
+		dedup:       dedup,
+		logger:      logger,
+	}, nil
+}
+
+func (h *Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+WebhookPath, h.verify)
+	mux.HandleFunc("POST "+WebhookPath, h.receive)
+}
+
+/*
+ * verify responde al alta del webhook en el panel de Meta.
+ *
+ * Meta llama con hub.mode=subscribe, hub.verify_token y hub.challenge; hay que
+ * devolver el challenge tal cual, sin comillas ni JSON, y solo si el token
+ * coincide con el configurado.
+ */
+func (h *Handler) verify(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	mode := query.Get("hub.mode")
+	token := query.Get("hub.verify_token")
+	challenge := query.Get("hub.challenge")
+
+	if mode != "subscribe" || challenge == "" {
+		httpx.Error(w, http.StatusBadRequest, "invalid_request",
+			"se esperaban hub.mode=subscribe, hub.verify_token y hub.challenge")
+		return
+	}
+
+	// En tiempo constante: el verify token es un secreto compartido.
+	if subtle.ConstantTimeCompare([]byte(token), []byte(h.verifyToken)) != 1 {
+		h.logger.Warn("verificación de webhook rechazada: el verify token no coincide")
+		httpx.Error(w, http.StatusForbidden, "forbidden", "verify token inválido")
+		return
+	}
+
+	h.logger.Info("webhook de WhatsApp verificado")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, challenge)
+}
+
+/*
+ * receive procesa las notificaciones de Meta.
+ *
+ * Qué se responde y por qué:
+ *
+ *   400 — el cuerpo no es JSON. Está roto de verdad; reintentarlo no arregla nada.
+ *   401 — no viene firmado. No hay prueba de que sea Meta.
+ *   403 — la firma no cuadra. Tampoco la hay.
+ *   200 — todo lo demás, incluidos los eventos que aún no se atienden, los
+ *         duplicados y los fallos al responder.
+ *
+ * El último caso es deliberado: Meta reintenta ante cualquier respuesta que no
+ * sea 2xx y, si el endpoint falla de forma sostenida, acaba desactivando la
+ * suscripción. Devolver 500 porque *nuestro* envío de vuelta falló convertiría
+ * un fallo puntual en una tormenta de reintentos con el mismo resultado. Se
+ * registra el error y se sigue: en V0 se pierde esa respuesta, y esa es la
+ * decisión —cuando haya cola de salida, el reintento vivirá ahí y no en Meta.
+ */
+func (h *Handler) receive(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBytes))
+	if err != nil {
+		httpx.Error(w, http.StatusBadRequest, "invalid_body", "no se pudo leer el cuerpo")
+		return
+	}
+
+	signature := r.Header.Get(SignatureHeader)
+	if signature == "" {
+		h.logger.Warn("webhook sin firma", slog.String("header", SignatureHeader))
+		httpx.Error(w, http.StatusUnauthorized, "missing_signature",
+			"falta la cabecera "+SignatureHeader)
+		return
+	}
+	// Sobre los bytes crudos, antes de parsear: volver a serializar el JSON
+	// daría otros bytes y la firma no cuadraría nunca.
+	if !VerifySignature(h.appSecret, body, signature) {
+		h.logger.Warn("webhook con firma inválida")
+		httpx.Error(w, http.StatusForbidden, "invalid_signature", "la firma no coincide")
+		return
+	}
+
+	messages, err := ParseTextMessages(body)
+	if err != nil {
+		h.logger.Warn("webhook con JSON inválido", slog.String("error", err.Error()))
+		httpx.Error(w, http.StatusBadRequest, "invalid_body", "el cuerpo debe ser JSON válido")
+		return
+	}
+
+	// Sin mensajes de texto: estado de entrega, imagen, audio, reacción o algo
+	// que todavía no se atiende. Se acepta y no se hace nada.
+	for _, msg := range messages {
+		h.handleMessage(r, msg)
+	}
+
+	httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// handleMessage responde a un mensaje. Nunca devuelve error: lo que falle se
+// registra, porque a Meta se le contesta 200 igualmente.
+func (h *Handler) handleMessage(r *http.Request, msg TextMessage) {
+	ctx := r.Context()
+	log := h.logger.With(
+		slog.String("message_id", msg.ID),
+		slog.String("from", MaskPhone(msg.From)),
+		slog.String("phone_number_id", msg.PhoneNumberID),
+		slog.String("type", "text"),
+	)
+
+	/*
+	 * El mensaje se marca como visto ANTES de responder.
+	 *
+	 * Si se marcara después, un reenvío de Meta llegado mientras se envía la
+	 * respuesta produciría dos mensajes al cliente. Marcarlo antes cambia ese
+	 * riesgo por otro: si el envío falla, el reintento de Meta se descarta por
+	 * duplicado y esa respuesta se pierde. Para un cliente real, recibir dos
+	 * veces lo mismo es peor que no recibirlo.
+	 */
+	seen, err := h.dedup.Seen(ctx, msg.ID)
+	if err != nil {
+		log.Error("no se pudo comprobar el duplicado", slog.String("error", err.Error()))
+		return
+	}
+	if seen {
+		log.Info("mensaje duplicado: ya se respondió")
+		return
+	}
+	if err := h.dedup.Mark(ctx, msg.ID); err != nil {
+		log.Error("no se pudo registrar el mensaje", slog.String("error", err.Error()))
+		return
+	}
+
+	if msg.PhoneNumberID == "" {
+		// Sin el número del negocio no hay a dónde responder.
+		log.Warn("mensaje sin phone_number_id: no se puede responder")
+		return
+	}
+
+	// El texto recibido no se registra: es contenido de un cliente. Solo su
+	// longitud, que sirve para diagnosticar sin guardar la conversación.
+	log.Info("mensaje de WhatsApp recibido", slog.Int("text_length", len(msg.Text)))
+
+	if err := h.client.SendText(ctx, msg.PhoneNumberID, NormalizeRecipient(msg.From), Reply(msg.Text)); err != nil {
+		log.Error("no se pudo responder por WhatsApp",
+			slog.String("status", "send_failed"),
+			slog.String("error", err.Error()),
+		)
+		return
+	}
+
+	log.Info("respuesta enviada", slog.String("status", "sent"))
+}

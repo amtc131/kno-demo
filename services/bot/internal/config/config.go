@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -16,7 +17,39 @@ type Config struct {
 	LogLevel        slog.Level
 	AIProvider      string
 	ShutdownTimeout time.Duration
+
+	// WhatsApp Cloud API. Ver WhatsAppConfig.
+	WhatsApp WhatsAppConfig
 }
+
+/*
+ * WhatsAppConfig son las credenciales de la integración con Meta.
+ *
+ * Enabled manda: mientras esté en falso, el servicio funciona como hasta ahora
+ * y no monta el webhook. Al activarlo, los tres secretos son obligatorios —un
+ * webhook público sin App Secret aceptaría peticiones de cualquiera— y el
+ * servicio no arranca sin ellos.
+ *
+ * Ninguno de estos valores se registra nunca en el log.
+ */
+type WhatsAppConfig struct {
+	Enabled bool
+	// VerifyToken es el secreto compartido del alta del webhook (GET).
+	VerifyToken string
+	// AccessToken autentica las llamadas a Graph API.
+	AccessToken string
+	// AppSecret firma las notificaciones que manda Meta (POST).
+	AppSecret string
+	// GraphAPIVersion se configura porque Meta la va moviendo.
+	GraphAPIVersion string
+	// HTTPTimeout acota cada llamada a Graph API.
+	HTTPTimeout time.Duration
+}
+
+// ErrMissingWhatsAppSecrets detiene el arranque cuando la integración está
+// activada pero le falta algún secreto.
+var ErrMissingWhatsAppSecrets = errors.New(
+	"WHATSAPP_ENABLED=true exige WHATSAPP_VERIFY_TOKEN, WHATSAPP_ACCESS_TOKEN y META_APP_SECRET")
 
 // Load lee el entorno y aplica valores por defecto aptos para desarrollo.
 func Load() (Config, error) {
@@ -30,13 +63,50 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("SHUTDOWN_TIMEOUT inválido: %w", err)
 	}
 
+	whatsapp, err := loadWhatsApp()
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		ServiceName:     env("SERVICE_NAME", "kno-bot"),
 		Addr:            ":" + env("PORT", "8082"),
 		LogLevel:        level,
 		AIProvider:      env("AI_PROVIDER", "mock"),
 		ShutdownTimeout: timeout,
+		WhatsApp:        whatsapp,
 	}, nil
+}
+
+// loadWhatsApp lee la configuración de Meta. Sin WHATSAPP_ENABLED=true no se
+// exige nada: la integración simplemente no existe.
+func loadWhatsApp() (WhatsAppConfig, error) {
+	enabled := env("WHATSAPP_ENABLED", "false") == "true"
+
+	httpTimeout, err := time.ParseDuration(env("WHATSAPP_HTTP_TIMEOUT", "5s"))
+	if err != nil {
+		return WhatsAppConfig{}, fmt.Errorf("WHATSAPP_HTTP_TIMEOUT inválido: %w", err)
+	}
+	if httpTimeout <= 0 {
+		return WhatsAppConfig{}, fmt.Errorf(
+			"WHATSAPP_HTTP_TIMEOUT debe ser mayor que cero, es %s", httpTimeout)
+	}
+
+	cfg := WhatsAppConfig{
+		Enabled:         enabled,
+		VerifyToken:     os.Getenv("WHATSAPP_VERIFY_TOKEN"),
+		AccessToken:     os.Getenv("WHATSAPP_ACCESS_TOKEN"),
+		AppSecret:       os.Getenv("META_APP_SECRET"),
+		GraphAPIVersion: env("WHATSAPP_GRAPH_API_VERSION", "v21.0"),
+		HTTPTimeout:     httpTimeout,
+	}
+
+	// Activado sin secretos sería un webhook abierto: mejor no arrancar.
+	if cfg.Enabled && (cfg.VerifyToken == "" || cfg.AccessToken == "" || cfg.AppSecret == "") {
+		return WhatsAppConfig{}, ErrMissingWhatsAppSecrets
+	}
+
+	return cfg, nil
 }
 
 func env(key, fallback string) string {

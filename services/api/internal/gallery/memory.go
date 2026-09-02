@@ -18,6 +18,9 @@ type MemoryRepository struct {
 	KnownImages map[string]bool
 	// FailList simula un fallo de la base de datos al listar.
 	FailList error
+	// FailCreate simula un fallo al insertar: es el caso interesante de la
+	// subida, donde la imagen ya está guardada al otro lado.
+	FailCreate error
 }
 
 func NewMemoryRepository() *MemoryRepository {
@@ -25,6 +28,9 @@ func NewMemoryRepository() *MemoryRepository {
 }
 
 func (r *MemoryRepository) Create(_ context.Context, item Item) error {
+	if r.FailCreate != nil {
+		return r.FailCreate
+	}
 	if len(r.KnownImages) > 0 && !r.KnownImages[item.BusinessID+"/"+item.ImageID] {
 		return ErrUnknownImage
 	}

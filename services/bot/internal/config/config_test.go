@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"log/slog"
 	"testing"
 )
@@ -46,5 +47,58 @@ func TestLoadRechazaNivelInvalido(t *testing.T) {
 	t.Setenv("LOG_LEVEL", "verboso")
 	if _, err := Load(); err == nil {
 		t.Fatal("se esperaba error por LOG_LEVEL inválido")
+	}
+}
+
+func TestLoadSinWhatsAppNoExigeNada(t *testing.T) {
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load devolvió error: %v", err)
+	}
+	if cfg.WhatsApp.Enabled {
+		t.Error("WhatsApp debería estar desactivado por defecto")
+	}
+	if cfg.WhatsApp.GraphAPIVersion != "v21.0" {
+		t.Errorf("GraphAPIVersion = %q", cfg.WhatsApp.GraphAPIVersion)
+	}
+	if cfg.WhatsApp.HTTPTimeout.String() != "5s" {
+		t.Errorf("HTTPTimeout = %v", cfg.WhatsApp.HTTPTimeout)
+	}
+}
+
+func TestLoadWhatsAppActivadoExigeLosSecretos(t *testing.T) {
+	// Activado y sin secretos: el servicio no debe arrancar, o quedaría un
+	// webhook público que no puede comprobar si quien llama es Meta.
+	t.Setenv("WHATSAPP_ENABLED", "true")
+
+	if _, err := Load(); !errors.Is(err, ErrMissingWhatsAppSecrets) {
+		t.Fatalf("error = %v, se esperaba ErrMissingWhatsAppSecrets", err)
+	}
+
+	t.Setenv("WHATSAPP_VERIFY_TOKEN", "verify")
+	t.Setenv("WHATSAPP_ACCESS_TOKEN", "access")
+	if _, err := Load(); !errors.Is(err, ErrMissingWhatsAppSecrets) {
+		t.Fatal("sin META_APP_SECRET tampoco debería arrancar")
+	}
+
+	t.Setenv("META_APP_SECRET", "secret")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load devolvió error: %v", err)
+	}
+	if !cfg.WhatsApp.Enabled || cfg.WhatsApp.AppSecret != "secret" {
+		t.Errorf("WhatsApp = %+v", cfg.WhatsApp)
+	}
+}
+
+func TestLoadRechazaTimeoutDeWhatsAppInvalido(t *testing.T) {
+	t.Setenv("WHATSAPP_HTTP_TIMEOUT", "0s")
+	if _, err := Load(); err == nil {
+		t.Fatal("se esperaba error con WHATSAPP_HTTP_TIMEOUT=0s")
+	}
+
+	t.Setenv("WHATSAPP_HTTP_TIMEOUT", "no-es-una-duracion")
+	if _, err := Load(); err == nil {
+		t.Fatal("se esperaba error con un timeout ilegible")
 	}
 }

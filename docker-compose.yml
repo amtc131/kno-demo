@@ -32,6 +32,15 @@ services:
       # Host desde el que el navegador pide las imágenes. Solo se usa al
       # componer respuestas: la base guarda rutas, no URLs.
       IMAGE_PUBLIC_BASE_URL: ${IMAGE_PUBLIC_BASE_URL:-http://localhost:8083}
+      # Y este es el mismo servicio visto desde dentro de la red de compose:
+      # por aquí la API *sube* las imágenes del panel. El navegador nunca llama
+      # al servicio de imágenes para subir; solo para leer (la URL de arriba).
+      IMAGE_SERVICE_URL: ${IMAGE_SERVICE_URL:-http://image:8083}
+      IMAGE_SERVICE_TIMEOUT: ${IMAGE_SERVICE_TIMEOUT:-25s}
+      # Límite de la subida en la API. Por debajo del MAX_UPLOAD_BYTES del
+      # servicio de imágenes: la API reempaqueta el multipart y añade unos
+      # cientos de bytes, y así el rechazo por tamaño ocurre siempre aquí.
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-5242880}
       # Sesión. En desarrollo se sirve por http://localhost, así que la cookie
       # no puede exigir HTTPS; en producción, SESSION_COOKIE_SECURE=true.
       SESSION_TTL: ${SESSION_TTL:-24h}
@@ -49,6 +58,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      # No hace falta que el servicio de imágenes esté listo para arrancar (solo
+      # se llama al subir), pero declarar la dependencia deja el orden claro.
+      image:
+        condition: service_started
 
   bot:
     build:
@@ -58,6 +71,18 @@ services:
       PORT: "8082"
       LOG_LEVEL: info
       AI_PROVIDER: mock
+      # WhatsApp Cloud API. Desactivado por defecto: el bot funciona igual sin
+      # esto. Al ponerlo en true, los tres secretos son obligatorios o el
+      # servicio no arranca (ver services/bot/internal/config).
+      #
+      # Los valores salen del entorno o de un .env local, que está en
+      # .gitignore: aquí no se escribe ningún token, App Secret ni número.
+      WHATSAPP_ENABLED: ${WHATSAPP_ENABLED:-false}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      WHATSAPP_GRAPH_API_VERSION: ${WHATSAPP_GRAPH_API_VERSION:-v21.0}
+      WHATSAPP_HTTP_TIMEOUT: ${WHATSAPP_HTTP_TIMEOUT:-5s}
     ports:
       - "8082:8082"
 
@@ -68,13 +93,24 @@ services:
     environment:
       PORT: "8083"
       LOG_LEVEL: info
-      MAX_UPLOAD_BYTES: "5242880"
+      # Un poco por encima del límite de la API: el multipart que reenvía pesa
+      # algo más que el archivo, y el 413 debe darlo siempre la API.
+      MAX_UPLOAD_BYTES: "5505024"
       DATABASE_URL: postgres://kno:kno@postgres:5432/kno?sslmode=disable
       IMAGE_STORAGE_DIR: /data/images
       IMAGE_MAX_WIDTH: "2000"
       IMAGE_MAX_HEIGHT: "2000"
       IMAGE_THUMB_MAX: "400"
       IMAGE_WEBP_QUALITY: "80"
+    # El puerto sigue publicado porque el navegador LEE las imágenes de aquí:
+    # IMAGE_PUBLIC_BASE_URL apunta a localhost:8083 y la galería carga los
+    # archivos directamente. Solo la subida dejó de ser pública, y esa ya pasa
+    # por la API.
+    #
+    # Quitarlo rompería la galería en desarrollo (y el listado del servicio),
+    # así que se deja: cerrarlo exige antes que la API sirva o redirija los
+    # archivos, o un CDN delante. Es lo natural cuando el almacenamiento pase a
+    # R2/S3 y el servicio deje de servir archivos.
     ports:
       - "8083:8083"
     volumes:

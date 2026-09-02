@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'whatsapp'
@@ -35,13 +35,20 @@ interface CommonProps {
 
 type ButtonProps = CommonProps & ButtonHTMLAttributes<HTMLButtonElement>
 
-export function Button({ variant = 'primary', size = 'md', className, children, ...props }: ButtonProps) {
+/*
+ * Con forwardRef para que quien abre un modal pueda devolver el foco al botón
+ * al cerrarlo. Sin ref sigue usándose exactamente igual.
+ */
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { variant = 'primary', size = 'md', className, children, ...props },
+  ref,
+) {
   return (
-    <button className={cn(base, variants[variant], sizes[size], className)} {...props}>
+    <button ref={ref} className={cn(base, variants[variant], sizes[size], className)} {...props}>
       {children}
     </button>
   )
-}
+})
 
 interface LinkButtonProps extends CommonProps {
   href: string

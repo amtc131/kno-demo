@@ -92,8 +92,26 @@ function needsCsrf(method: Method): boolean {
 interface RequestOptions {
   /** Permite cancelar desde quien llama (por ejemplo, al desmontar). */
   signal?: AbortSignal
-  /** Cuerpo JSON. Solo para métodos que lo admiten. */
+  /**
+   * Cuerpo de la petición. Un `FormData` se envía tal cual (multipart);
+   * cualquier otra cosa se serializa a JSON.
+   */
   body?: unknown
+  /**
+   * Timeout propio, en ms. Solo para operaciones que legítimamente tardan más
+   * que una lectura —subir una imagen y esperar a que se procese—; el resto usa
+   * TIMEOUT_MS.
+   */
+  timeoutMs?: number
+}
+
+/**
+ * Un `FormData` viaja como multipart y **no** debe llevar Content-Type puesto a
+ * mano: el navegador lo genera junto con el `boundary`, que es imposible de
+ * escribir aquí. Fijarlo rompería la petición.
+ */
+function isFormData(body: unknown): body is FormData {
+  return typeof FormData !== 'undefined' && body instanceof FormData
 }
 
 /**
@@ -112,14 +130,19 @@ async function request<T>(method: Method, path: string, options: RequestOptions 
   }
 
   const controller = new AbortController()
-  const timer: ReturnType<typeof setTimeout> = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  const timeoutMs = options.timeoutMs ?? TIMEOUT_MS
+  const timer: ReturnType<typeof setTimeout> = setTimeout(() => controller.abort(), timeoutMs)
 
   // Se aborta si lo pide quien llama o si vence el timeout, lo que ocurra antes.
   const onExternalAbort = () => controller.abort()
   options.signal?.addEventListener('abort', onExternalAbort)
 
+  const multipart = isFormData(options.body)
+
   const headers: Record<string, string> = { Accept: 'application/json' }
-  if (options.body !== undefined) {
+  // Content-Type solo para JSON: en multipart lo pone el navegador con su
+  // boundary. Ver isFormData.
+  if (options.body !== undefined && !multipart) {
     headers['Content-Type'] = 'application/json'
   }
   if (needsCsrf(method)) {
@@ -132,7 +155,11 @@ async function request<T>(method: Method, path: string, options: RequestOptions 
       headers,
       // La sesión es una cookie: sin esto el navegador no la manda.
       credentials: 'include',
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.body === undefined
+        ? undefined
+        : multipart
+          ? (options.body as FormData)
+          : JSON.stringify(options.body),
       signal: controller.signal,
     })
 

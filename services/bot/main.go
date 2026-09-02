@@ -16,6 +16,7 @@ import (
 	"github.com/amtc131/kno-demo/services/bot/internal/config"
 	"github.com/amtc131/kno-demo/services/bot/internal/httpx"
 	"github.com/amtc131/kno-demo/services/bot/internal/messaging"
+	"github.com/amtc131/kno-demo/services/bot/internal/whatsapp"
 )
 
 func main() {
@@ -52,6 +53,46 @@ func run() error {
 	}))
 	messaging.NewHandler(provider, publisher, logger).Register(mux)
 
+	/*
+	 * WhatsApp Cloud API. Solo se monta si está configurada; si lo está y le
+	 * falta un secreto, config.Load ya devolvió error y no se llega aquí.
+	 *
+	 * El cliente y el handler se construyen al arrancar para que una versión de
+	 * Graph API mal escrita o un token vacío se vean ahora, y no con el primer
+	 * mensaje real de un cliente.
+	 */
+	if cfg.WhatsApp.Enabled {
+		client, err := whatsapp.NewHTTPClient(whatsapp.ClientConfig{
+			AccessToken: cfg.WhatsApp.AccessToken,
+			APIVersion:  cfg.WhatsApp.GraphAPIVersion,
+			Timeout:     cfg.WhatsApp.HTTPTimeout,
+		})
+		if err != nil {
+			return err
+		}
+
+		// Deduplicación en memoria y por instancia: cubre el reenvío de Meta,
+		// no un reinicio. Ver whatsapp.MemoryDeduplicator.
+		webhook, err := whatsapp.NewHandler(
+			whatsapp.Config{
+				VerifyToken: cfg.WhatsApp.VerifyToken,
+				AppSecret:   cfg.WhatsApp.AppSecret,
+			},
+			client,
+			whatsapp.NewMemoryDeduplicator(whatsapp.DefaultDedupTTL),
+			logger,
+		)
+		if err != nil {
+			return err
+		}
+		webhook.Register(mux)
+
+		logger.Info("webhook de WhatsApp activo",
+			slog.String("path", whatsapp.WebhookPath),
+			slog.String("graph_api_version", cfg.WhatsApp.GraphAPIVersion),
+		)
+	}
+
 	server := httpx.NewServer(cfg.Addr, httpx.WithLogging(logger, mux))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -63,6 +104,7 @@ func run() error {
 			slog.String("service", cfg.ServiceName),
 			slog.String("addr", cfg.Addr),
 			slog.String("ai_provider", provider.Name()),
+			slog.Bool("whatsapp_enabled", cfg.WhatsApp.Enabled),
 		)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errc <- err

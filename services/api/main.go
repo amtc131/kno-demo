@@ -17,6 +17,7 @@ import (
 	"github.com/amtc131/kno-demo/services/api/internal/db"
 	"github.com/amtc131/kno-demo/services/api/internal/gallery"
 	"github.com/amtc131/kno-demo/services/api/internal/httpx"
+	"github.com/amtc131/kno-demo/services/api/internal/imageclient"
 )
 
 func main() {
@@ -80,8 +81,20 @@ func run() error {
 		logger,
 	).Register(mux)
 
+	/*
+	 * Cliente del servicio de imágenes: la API es el único que lo llama para
+	 * subir. Se construye al arrancar para que una URL mal puesta se vea aquí y
+	 * no en la primera subida del dueño.
+	 */
+	images, err := imageclient.NewHTTPClient(cfg.ImageServiceURL, cfg.ImageServiceTimeout)
+	if err != nil {
+		return err
+	}
+
 	// Galería administrativa: sesión + CanManage, y CSRF en lo que escribe.
-	gallery.NewAdminHandler(galleryRepo, authService, cfg.ImageBaseURL, logger).Register(mux)
+	gallery.NewAdminHandler(galleryRepo, authService, cfg.ImageBaseURL, logger).
+		WithUploads(images, cfg.MaxUploadBytes).
+		Register(mux)
 
 	handler := httpx.WithCORS(cfg.AllowedOrigins, httpx.WithLogging(logger, mux))
 	server := httpx.NewServer(cfg.Addr, handler)

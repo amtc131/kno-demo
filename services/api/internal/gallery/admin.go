@@ -13,6 +13,7 @@ import (
 
 	"github.com/amtc131/kno-demo/services/api/internal/auth"
 	"github.com/amtc131/kno-demo/services/api/internal/httpx"
+	"github.com/amtc131/kno-demo/services/api/internal/imageclient"
 )
 
 // Límites de validación. No hay framework: son cuatro comprobaciones a mano.
@@ -33,6 +34,11 @@ type AdminHandler struct {
 	// imageBaseURL compone las URLs al responder, igual que en la vista pública.
 	imageBaseURL string
 	logger       *slog.Logger
+
+	// images y maxUploadBytes los pone WithUploads; ver upload.go. Sin ellos la
+	// ruta de subida responde 503 y el resto del panel funciona igual.
+	images         imageclient.Client
+	maxUploadBytes int64
 }
 
 func NewAdminHandler(
@@ -58,6 +64,8 @@ func (h *AdminHandler) Register(mux *http.ServeMux) {
 
 	mux.Handle("GET "+collection, h.authenticated(h.list))
 	mux.Handle("POST "+collection, h.writable(h.create))
+	// Subir un archivo es una escritura más: misma cadena de autorización.
+	mux.Handle("POST "+collection+"/upload", h.writable(h.upload))
 	mux.Handle("PATCH "+item, h.writable(h.update))
 	mux.Handle("DELETE "+item, h.writable(h.remove))
 }

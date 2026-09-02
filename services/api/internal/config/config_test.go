@@ -98,3 +98,37 @@ func TestLoadRechazaNivelInvalido(t *testing.T) {
 		t.Fatal("se esperaba error por LOG_LEVEL inválido")
 	}
 }
+
+func TestLoadServicioDeImagenesPorDefecto(t *testing.T) {
+	t.Setenv("DATABASE_URL", testDSN)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load devolvió error: %v", err)
+	}
+	// Nunca localhost: dentro de un contenedor apuntaría al propio contenedor.
+	if cfg.ImageServiceURL != "http://image:8083" {
+		t.Errorf("ImageServiceURL = %q", cfg.ImageServiceURL)
+	}
+	if cfg.ImageServiceTimeout.String() != "25s" {
+		t.Errorf("ImageServiceTimeout = %v", cfg.ImageServiceTimeout)
+	}
+	if cfg.MaxUploadBytes != 5242880 {
+		t.Errorf("MaxUploadBytes = %d", cfg.MaxUploadBytes)
+	}
+}
+
+func TestLoadRechazaLimitesDeSubidaInvalidos(t *testing.T) {
+	t.Setenv("DATABASE_URL", testDSN)
+	t.Setenv("MAX_UPLOAD_BYTES", "0")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("se esperaba error con MAX_UPLOAD_BYTES=0")
+	}
+
+	t.Setenv("MAX_UPLOAD_BYTES", "")
+	t.Setenv("IMAGE_SERVICE_TIMEOUT", "0s")
+	if _, err := Load(); err == nil {
+		t.Fatal("se esperaba error con IMAGE_SERVICE_TIMEOUT=0s")
+	}
+}

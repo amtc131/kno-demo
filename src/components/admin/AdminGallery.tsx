@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { GalleryUploadModal } from '@/components/admin/GalleryUploadModal'
 import { Button } from '@/components/Button'
 import { Modal } from '@/components/Modal'
 import { Badge } from '@/components/ui/Badge'
@@ -19,8 +20,8 @@ type Status = 'loading' | 'ready' | 'error'
  * Sección "Trabajos" del panel: lo que el negocio publica en su página, con sus
  * borradores.
  *
- * Todavía no se suben imágenes desde aquí; esta versión solo permite publicar,
- * ocultar y quitar lo que ya existe.
+ * Se puede subir, publicar, ocultar y quitar. Lo que se sube entra como
+ * borrador: publicarlo es siempre una decisión explícita.
  */
 export function AdminGallery({ businessId }: { businessId: string }) {
   const { clear } = useAuth()
@@ -31,17 +32,24 @@ export function AdminGallery({ businessId }: { businessId: string }) {
   /** Id del elemento con una operación en curso: evita el doble clic. */
   const [busyId, setBusyId] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<AdminGalleryItem | null>(null)
+  const [uploadOpen, setUploadOpen] = useState(false)
+  // Al cerrar el modal, el foco vuelve al botón que lo abrió.
+  const uploadButtonRef = useRef<HTMLButtonElement>(null)
 
   /**
    * Un 401 significa que la sesión se perdió: se limpia el estado y se manda al
    * login. Un 403 no cierra sesión —el usuario sigue siendo quien dice ser—,
    * solo avisa de que esa operación no le corresponde.
    */
+  const sessionLost = useCallback(() => {
+    clear()
+    navigate('/login', { replace: true })
+  }, [clear])
+
   const handleError = useCallback(
     (error: unknown, fallback: string): void => {
       if (error instanceof ApiUnauthorizedError) {
-        clear()
-        navigate('/login', { replace: true })
+        sessionLost()
         return
       }
       if (error instanceof ApiForbiddenError) {
@@ -50,7 +58,7 @@ export function AdminGallery({ businessId }: { businessId: string }) {
       }
       setMessage(fallback)
     },
-    [clear],
+    [sessionLost],
   )
 
   const load = useCallback(
@@ -133,6 +141,17 @@ export function AdminGallery({ businessId }: { businessId: string }) {
 
   return (
     <div className="space-y-4">
+      <div className="flex justify-end">
+        <Button
+          ref={uploadButtonRef}
+          onClick={() => setUploadOpen(true)}
+          disabled={busyId !== null}
+          className="w-full sm:w-auto"
+        >
+          <span aria-hidden="true">+</span> Subir trabajo
+        </Button>
+      </div>
+
       {message && (
         <p
           role="alert"
@@ -196,6 +215,18 @@ export function AdminGallery({ businessId }: { businessId: string }) {
           })}
         </ul>
       )}
+
+      <GalleryUploadModal
+        open={uploadOpen}
+        businessId={businessId}
+        onClose={() => {
+          setUploadOpen(false)
+          uploadButtonRef.current?.focus()
+        }}
+        // Refetch: el nuevo borrador aparece con el orden que decide el servidor.
+        onUploaded={() => load()}
+        onSessionLost={sessionLost}
+      />
 
       {/* Eliminar no se deshace: se confirma antes. */}
       <Modal

@@ -31,6 +31,9 @@ type adminFixture struct {
 	repo     *MemoryRepository
 	authRepo *auth.MemoryRepository
 	authSvc  *auth.Service
+	// admin queda a mano para que los tests de subida le enchufen un cliente de
+	// imágenes falso con WithUploads; ver upload_test.go.
+	admin *AdminHandler
 }
 
 func newAdminFixture(t *testing.T) adminFixture {
@@ -63,12 +66,13 @@ func newAdminFixture(t *testing.T) adminFixture {
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
-	NewAdminHandler(repo, authSvc, imageBase, logger).Register(mux)
+	admin := NewAdminHandler(repo, authSvc, imageBase, logger)
+	admin.Register(mux)
 	// El endpoint público se monta también para comprobar que publicar y
 	// despublicar se refleja en él.
 	NewHandler(repo, business.NewMemoryRepository(business.Seed()), imageBase, logger).Register(mux)
 
-	return adminFixture{mux: mux, repo: repo, authRepo: authRepo, authSvc: authSvc}
+	return adminFixture{mux: mux, repo: repo, authRepo: authRepo, authSvc: authSvc, admin: admin}
 }
 
 // session abre sesión y devuelve las dos cookies que emite el login.
