@@ -224,9 +224,15 @@ func (h *Handler) handleMessage(r *http.Request, msg TextMessage) {
 	 */
 	services, err := h.businesses.ServicesByBusinessID(ctx, biz.ID)
 	if err != nil {
-		// No corta la respuesta: el circuito ping → pong no depende del
-		// catálogo mientras Reply no lo use.
+		// No corta la respuesta: sin catálogo, Reply contesta que no lo tiene.
 		log.Warn("no se pudieron leer los servicios del negocio",
+			slog.String("error", err.Error()))
+	}
+
+	hours, err := h.businesses.HoursByBusinessID(ctx, biz.ID)
+	if err != nil {
+		// Igual que el catálogo: sin horario, Reply lo dice en vez de fallar.
+		log.Warn("no se pudo leer el horario del negocio",
 			slog.String("error", err.Error()))
 	}
 
@@ -235,11 +241,17 @@ func (h *Handler) handleMessage(r *http.Request, msg TextMessage) {
 	log.Info("mensaje de WhatsApp recibido",
 		slog.Int("text_length", len(msg.Text)),
 		slog.Int("services", len(services)),
+		slog.Int("hours", len(hours)),
 	)
 
 	// Reply recibe el contexto ya resuelto: no consulta nada por su cuenta y
-	// solo puede ver el catálogo de este negocio.
-	answer := Reply(ReplyContext{Business: biz, Services: services, Text: msg.Text})
+	// solo puede ver los datos de este negocio.
+	answer := Reply(ReplyContext{
+		Business: biz,
+		Services: services,
+		Hours:    hours,
+		Text:     msg.Text,
+	})
 
 	if err := h.client.SendText(ctx, msg.PhoneNumberID, NormalizeRecipient(msg.From), answer); err != nil {
 		log.Error("no se pudo responder por WhatsApp",

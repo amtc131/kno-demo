@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amtc131/kno-demo/services/bot/internal/business"
 )
@@ -45,11 +46,21 @@ func (c *fakeClient) SendText(_ context.Context, phoneNumberID, to, text string)
 func testBusinesses() *business.MemoryRepository {
 	return business.NewMemoryRepository(
 		map[string]business.Business{
-			testPhoneID: {ID: testBusinessID, Slug: testBusinessID, Name: "Yin Barber"},
+			testPhoneID: {
+				ID: testBusinessID, Slug: testBusinessID, Name: "Yin Barber",
+				BookingURL: "https://ejemplo.test/reservas",
+				MapsURL:    "https://ejemplo.test/mapa",
+			},
 		},
 		map[string][]business.Service{
 			testBusinessID: {
 				{ID: "corte", Name: "Corte de cabello básico", PriceCents: 10000, Duration: "30 min"},
+			},
+		},
+		map[string][]business.DayHours{
+			testBusinessID: {
+				{Weekday: time.Monday, OpensMinutes: 480, ClosesMinutes: 1020},
+				{Weekday: time.Sunday, Closed: true},
 			},
 		},
 	)
@@ -430,6 +441,7 @@ func TestWebhookConNegocioDesconocidoNoResponde(t *testing.T) {
 	vacio := business.NewMemoryRepository(
 		map[string]business.Business{},
 		map[string][]business.Service{},
+		nil,
 	)
 	mux, client := newTestHandlerWith(t, vacio)
 
@@ -450,6 +462,7 @@ func TestWebhookNoRespondeDesdeOtroNegocio(t *testing.T) {
 			"999999999999999": {ID: "salon-maria", Slug: "salon-maria", Name: "Salón María"},
 		},
 		map[string][]business.Service{},
+		nil,
 	)
 	mux, client := newTestHandlerWith(t, otro)
 

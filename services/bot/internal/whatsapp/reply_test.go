@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amtc131/kno-demo/services/bot/internal/business"
 )
@@ -17,10 +18,33 @@ func yinBarber() []business.Service {
 	}
 }
 
+// yinBarberHours es el horario real: lunes a viernes de 8 a 5, fin de semana
+// cerrado. Deliberadamente desordenado para comprobar que Reply lo ordena.
+func yinBarberHours() []business.DayHours {
+	return []business.DayHours{
+		{Weekday: time.Saturday, Closed: true},
+		{Weekday: time.Wednesday, OpensMinutes: 480, ClosesMinutes: 1020},
+		{Weekday: time.Sunday, Closed: true},
+		{Weekday: time.Monday, OpensMinutes: 480, ClosesMinutes: 1020},
+		{Weekday: time.Friday, OpensMinutes: 480, ClosesMinutes: 1020},
+		{Weekday: time.Tuesday, OpensMinutes: 480, ClosesMinutes: 1020},
+		{Weekday: time.Thursday, OpensMinutes: 480, ClosesMinutes: 1020},
+	}
+}
+
+func testBusiness() business.Business {
+	return business.Business{
+		ID: "yin-barber", Slug: "yin-barber", Name: "Yin Barber",
+		BookingURL: "https://ejemplo.test/reservas",
+		MapsURL:    "https://ejemplo.test/mapa",
+	}
+}
+
 func reply(text string, services []business.Service) string {
 	return Reply(ReplyContext{
-		Business: business.Business{ID: "yin-barber", Slug: "yin-barber", Name: "Yin Barber"},
+		Business: testBusiness(),
 		Services: services,
+		Hours:    yinBarberHours(),
 		Text:     text,
 	})
 }
@@ -204,5 +228,291 @@ func TestFormatPrice(t *testing.T) {
 				t.Fatalf("FormatPrice(%d) = %q, se esperaba %q", tc.cents, got, tc.want)
 			}
 		})
+	}
+}
+
+// --- Reservas -------------------------------------------------------------
+
+func TestReplyReservaDevuelveElEnlaceDelNegocio(t *testing.T) {
+	cases := []string{
+		"quiero una cita", "agendar", "reservar", "hacer una cita",
+		"sacar cita", "cita", "reservación", "quiero apartar un turno",
+	}
+
+	for _, text := range cases {
+		t.Run(text, func(t *testing.T) {
+			got := reply(text, yinBarber())
+
+			if !strings.HasPrefix(got, bookingHeader) {
+				t.Fatalf("Reply(%q) = %q, se esperaba la respuesta de reserva", text, got)
+			}
+			if !strings.Contains(got, testBusiness().BookingURL) {
+				t.Fatalf("no aparece el enlace del negocio: %q", got)
+			}
+		})
+	}
+}
+
+// El enlace sale del Business recibido, no de una constante: otro negocio
+// devuelve el suyo.
+func TestReplyReservaUsaElEnlaceRecibido(t *testing.T) {
+	const otroEnlace = "https://otro-negocio.test/agenda"
+
+	got := Reply(ReplyContext{
+		Business: business.Business{ID: "otro", BookingURL: otroEnlace},
+		Text:     "quiero una cita",
+	})
+
+	if !strings.Contains(got, otroEnlace) {
+		t.Fatalf("Reply = %q, se esperaba el enlace %q", got, otroEnlace)
+	}
+}
+
+func TestReplyReservaSinEnlaceNoInventaURL(t *testing.T) {
+	got := Reply(ReplyContext{
+		Business: business.Business{ID: "yin-barber"},
+		Services: yinBarber(),
+		Hours:    yinBarberHours(),
+		Text:     "quiero una cita",
+	})
+
+	if got != noBookingReply {
+		t.Fatalf("Reply = %q, se esperaba la respuesta segura", got)
+	}
+	if strings.Contains(got, "http") {
+		t.Fatal("no debe aparecer ninguna URL cuando el negocio no la tiene")
+	}
+}
+
+/*
+ * Prioridad: quien pide cita quiere el enlace, no el precio.
+ *
+ * "agendar un corte" contiene un servicio reconocible, pero la intención de
+ * reservar gana. Es la colisión más probable entre intenciones.
+ */
+func TestReplyReservaTienePrioridadSobreServicios(t *testing.T) {
+	cases := []string{
+		"quiero agendar un corte",
+		"agendar un corte moderno",
+		"cita para corte y barba",
+	}
+
+	for _, text := range cases {
+		t.Run(text, func(t *testing.T) {
+			got := reply(text, yinBarber())
+
+			if !strings.HasPrefix(got, bookingHeader) {
+				t.Fatalf("Reply(%q) = %q, se esperaba la reserva", text, got)
+			}
+			if strings.Contains(got, "cuesta") || strings.Contains(got, catalogHeader) {
+				t.Fatalf("se coló la respuesta de precios: %q", got)
+			}
+		})
+	}
+}
+
+// --- Ubicación ------------------------------------------------------------
+
+func TestReplyUbicacionDevuelveElMapa(t *testing.T) {
+	cases := []string{
+		"ubicación", "ubicacion", "dónde están", "donde estan",
+		"cómo llegar", "como llegar", "dirección", "direccion",
+	}
+
+	for _, text := range cases {
+		t.Run(text, func(t *testing.T) {
+			got := reply(text, yinBarber())
+
+			if !strings.HasPrefix(got, locationHeader) {
+				t.Fatalf("Reply(%q) = %q, se esperaba la ubicación", text, got)
+			}
+			if !strings.Contains(got, testBusiness().MapsURL) {
+				t.Fatalf("no aparece el enlace de mapas: %q", got)
+			}
+		})
+	}
+}
+
+func TestReplyUbicacionSinMapaNoInventaDireccion(t *testing.T) {
+	got := Reply(ReplyContext{
+		Business: business.Business{ID: "yin-barber", BookingURL: "https://ejemplo.test/reservas"},
+		Text:     "cómo llegar",
+	})
+
+	if got != noMapsReply {
+		t.Fatalf("Reply = %q, se esperaba la respuesta segura", got)
+	}
+	if strings.Contains(got, "http") {
+		t.Fatal("no debe aparecer ninguna URL cuando el negocio no la tiene")
+	}
+}
+
+// --- Horario --------------------------------------------------------------
+
+var diasDeLaSemana = []string{
+	"Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo",
+}
+
+func TestReplyHorarioDevuelveLaSemanaCompleta(t *testing.T) {
+	cases := []string{
+		"horario", "horarios", "a qué hora abren", "a que hora abren",
+		"a qué hora cierran", "cuando abren", "qué días abren",
+	}
+
+	for _, text := range cases {
+		t.Run(text, func(t *testing.T) {
+			got := reply(text, yinBarber())
+
+			if !strings.HasPrefix(got, hoursHeader) {
+				t.Fatalf("Reply(%q) = %q, se esperaba el horario", text, got)
+			}
+			for _, d := range diasDeLaSemana {
+				if !strings.Contains(got, d+":") {
+					t.Errorf("falta el día %q en la respuesta", d)
+				}
+			}
+		})
+	}
+}
+
+// Se lee de lunes a domingo aunque el repositorio los entregue desordenados.
+func TestReplyHorarioSeOrdenaDeLunesADomingo(t *testing.T) {
+	got := reply("horario", yinBarber())
+
+	pos := -1
+	for _, d := range diasDeLaSemana {
+		i := strings.Index(got, d+":")
+		if i <= pos {
+			t.Fatalf("el día %q aparece fuera de orden en: %s", d, got)
+		}
+		pos = i
+	}
+}
+
+func TestReplyHorarioMuestraCerradoYHoras(t *testing.T) {
+	got := reply("horarios", yinBarber())
+
+	want := []string{
+		"Lunes: 8:00 AM – 5:00 PM",
+		"Viernes: 8:00 AM – 5:00 PM",
+		"Sábado: " + closedLabel,
+		"Domingo: " + closedLabel,
+	}
+
+	for _, line := range want {
+		if !strings.Contains(got, line) {
+			t.Errorf("falta la línea %q en: %s", line, got)
+		}
+	}
+}
+
+func TestReplyHorarioSinDatosNoInventa(t *testing.T) {
+	got := Reply(ReplyContext{
+		Business: testBusiness(),
+		Services: yinBarber(),
+		Text:     "horario",
+	})
+
+	if got != noHoursReply {
+		t.Fatalf("Reply = %q, se esperaba la respuesta segura", got)
+	}
+}
+
+// El horario mostrado es el que se recibe: otro negocio, otra semana.
+func TestReplyHorarioUsaElRecibido(t *testing.T) {
+	got := Reply(ReplyContext{
+		Business: business.Business{ID: "otro"},
+		Hours: []business.DayHours{
+			{Weekday: time.Saturday, OpensMinutes: 600, ClosesMinutes: 1200},
+		},
+		Text: "horario",
+	})
+
+	if !strings.Contains(got, "Sábado: 10:00 AM – 8:00 PM") {
+		t.Fatalf("no se usó el horario recibido: %q", got)
+	}
+	if strings.Contains(got, "Lunes") {
+		t.Fatalf("aparecen días que no venían en el contexto: %q", got)
+	}
+}
+
+// --- Formateadores puros --------------------------------------------------
+
+func TestFormatClock(t *testing.T) {
+	cases := []struct {
+		name    string
+		minutes int
+		want    string
+	}{
+		{"apertura", 480, "8:00 AM"},
+		{"cierre", 1020, "5:00 PM"},
+		{"mediodía", 720, "12:00 PM"},
+		{"medianoche", 0, "12:00 AM"},
+		{"con minutos", 570, "9:30 AM"},
+		{"última hora del día", 1439, "11:59 PM"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := FormatClock(tc.minutes); got != tc.want {
+				t.Fatalf("FormatClock(%d) = %q, se esperaba %q", tc.minutes, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWeekdayName(t *testing.T) {
+	cases := map[time.Weekday]string{
+		time.Sunday:   "Domingo",
+		time.Monday:   "Lunes",
+		time.Saturday: "Sábado",
+	}
+
+	for day, want := range cases {
+		if got := WeekdayName(day); got != want {
+			t.Errorf("WeekdayName(%v) = %q, se esperaba %q", day, got, want)
+		}
+	}
+	if got := WeekdayName(time.Weekday(9)); got != "" {
+		t.Errorf("un día fuera de rango debe dar cadena vacía, dio %q", got)
+	}
+}
+
+/*
+ * Ningún dato de Yin Barber está escrito dentro de Reply.
+ *
+ * Con un negocio completamente distinto, la respuesta no puede contener nada
+ * del negocio piloto: ni enlaces, ni servicios, ni precios.
+ */
+func TestReplyNoLlevaDatosDeYinBarberDentro(t *testing.T) {
+	otro := ReplyContext{
+		Business: business.Business{
+			ID: "otro", Name: "Otro Negocio",
+			BookingURL: "https://otro.test/agenda",
+			MapsURL:    "https://otro.test/mapa",
+		},
+		Services: []business.Service{
+			{ID: "manicure", Name: "Manicure", PriceCents: 25000, Duration: "1 h"},
+		},
+		Hours: []business.DayHours{
+			{Weekday: time.Tuesday, OpensMinutes: 600, ClosesMinutes: 1200},
+		},
+	}
+
+	prohibido := []string{
+		"setmore", "maps.app.goo.gl", "efrain",
+		"Corte de cabello básico", "Corte moderno", "Servicio de barba y corte",
+		"$100", "$120", "$180",
+	}
+
+	for _, text := range []string{"servicios", "cita", "ubicación", "horario", "hola"} {
+		otro.Text = text
+		got := strings.ToLower(Reply(otro))
+
+		for _, bad := range prohibido {
+			if strings.Contains(got, strings.ToLower(bad)) {
+				t.Errorf("Reply(%q) filtró %q: %s", text, bad, got)
+			}
+		}
 	}
 }

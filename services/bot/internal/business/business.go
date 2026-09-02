@@ -11,6 +11,7 @@ package business
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 var (
@@ -28,6 +29,11 @@ type Business struct {
 	ID   string
 	Slug string
 	Name string
+
+	// Enlaces publicados por el negocio. Vacíos mientras no los tenga:
+	// el bot prefiere decir que no los tiene a inventarlos.
+	BookingURL string
+	MapsURL    string
 }
 
 // Service es un servicio del catálogo tal y como está hoy en el esquema.
@@ -39,33 +45,56 @@ type Service struct {
 	Duration   string
 }
 
+/*
+ * DayHours es el horario de un día.
+ *
+ * Weekday usa la numeración de `time.Weekday` (0 = domingo), la misma que
+ * guarda la columna day_of_week: así no hay conversión entre la base y el
+ * servicio. Las horas se guardan en minutos desde medianoche —enteros, sin
+ * zona horaria— porque un horario publicado es "de 8 a 5" en la hora local del
+ * negocio, no un instante. Con Closed en verdadero, ambos valen cero.
+ */
+type DayHours struct {
+	Weekday       time.Weekday
+	Closed        bool
+	OpensMinutes  int
+	ClosesMinutes int
+}
+
 // Repository es la fuente de negocios del bot. La implementación en memoria
 // sirve para tests; la de PostgreSQL entra detrás de esta misma interfaz.
 type Repository interface {
 	ByPhoneNumberID(ctx context.Context, phoneNumberID string) (Business, error)
 	ServicesByBusinessID(ctx context.Context, businessID string) ([]Service, error)
+	HoursByBusinessID(ctx context.Context, businessID string) ([]DayHours, error)
 }
 
 // MemoryRepository indexa los negocios por el phone_number_id que los recibe.
 type MemoryRepository struct {
 	byPhoneNumberID map[string]Business
 	services        map[string][]Service
+	hours           map[string][]DayHours
 }
 
 // NewMemoryRepository copia lo recibido: los datos son inmutables desde fuera.
 func NewMemoryRepository(
 	byPhoneNumberID map[string]Business,
 	services map[string][]Service,
+	hours map[string][]DayHours,
 ) *MemoryRepository {
 	repo := &MemoryRepository{
 		byPhoneNumberID: make(map[string]Business, len(byPhoneNumberID)),
 		services:        make(map[string][]Service, len(services)),
+		hours:           make(map[string][]DayHours, len(hours)),
 	}
 	for phoneNumberID, b := range byPhoneNumberID {
 		repo.byPhoneNumberID[phoneNumberID] = b
 	}
 	for businessID, list := range services {
 		repo.services[businessID] = append([]Service(nil), list...)
+	}
+	for businessID, list := range hours {
+		repo.hours[businessID] = append([]DayHours(nil), list...)
 	}
 	return repo
 }
@@ -89,4 +118,11 @@ func (r *MemoryRepository) ServicesByBusinessID(_ context.Context, businessID st
 		return nil, ErrEmptyBusinessID
 	}
 	return append([]Service(nil), r.services[businessID]...), nil
+}
+
+func (r *MemoryRepository) HoursByBusinessID(_ context.Context, businessID string) ([]DayHours, error) {
+	if businessID == "" {
+		return nil, ErrEmptyBusinessID
+	}
+	return append([]DayHours(nil), r.hours[businessID]...), nil
 }

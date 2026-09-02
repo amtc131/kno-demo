@@ -115,3 +115,83 @@ func TestPostgresPing(t *testing.T) {
 		t.Fatalf("Ping devolvió error: %v", err)
 	}
 }
+
+func TestPostgresBusinessTraeLosEnlaces(t *testing.T) {
+	repo := newPostgresRepo(t)
+
+	b, err := repo.ByPhoneNumberID(context.Background(), testPhoneNumberID)
+	if err != nil {
+		t.Fatalf("ByPhoneNumberID: %v", err)
+	}
+	if b.BookingURL == "" {
+		t.Error("booking_url vacío: el seed no llegó")
+	}
+	if b.MapsURL == "" {
+		t.Error("maps_url vacío: el seed no llegó")
+	}
+}
+
+func TestPostgresHoursByBusinessID(t *testing.T) {
+	repo := newPostgresRepo(t)
+
+	week, err := repo.HoursByBusinessID(context.Background(), testBusinessID)
+	if err != nil {
+		t.Fatalf("HoursByBusinessID devolvió error: %v", err)
+	}
+	if len(week) != 7 {
+		t.Fatalf("días = %d, se esperaban 7", len(week))
+	}
+
+	// La consulta ordena para leerse: lunes primero, domingo al final.
+	if week[0].Weekday != time.Monday {
+		t.Errorf("primer día = %v, se esperaba lunes", week[0].Weekday)
+	}
+	if week[6].Weekday != time.Sunday {
+		t.Errorf("último día = %v, se esperaba domingo", week[6].Weekday)
+	}
+
+	seen := map[time.Weekday]bool{}
+	for _, d := range week {
+		if seen[d.Weekday] {
+			t.Fatalf("día duplicado: %v", d.Weekday)
+		}
+		seen[d.Weekday] = true
+
+		switch d.Weekday {
+		case time.Saturday, time.Sunday:
+			if !d.Closed {
+				t.Errorf("%v debería estar cerrado", d.Weekday)
+			}
+		default:
+			if d.Closed {
+				t.Errorf("%v no debería estar cerrado", d.Weekday)
+			}
+			if d.OpensMinutes != 8*60 || d.ClosesMinutes != 17*60 {
+				t.Errorf("%v = %d–%d, se esperaba 480–1020",
+					d.Weekday, d.OpensMinutes, d.ClosesMinutes)
+			}
+		}
+	}
+}
+
+// El otro negocio no tiene horario publicado: la consulta de uno no puede
+// arrastrar los días del otro.
+func TestPostgresHoursNoMezclaNegocios(t *testing.T) {
+	repo := newPostgresRepo(t)
+
+	week, err := repo.HoursByBusinessID(context.Background(), otherBusinessID)
+	if err != nil {
+		t.Fatalf("HoursByBusinessID(%s): %v", otherBusinessID, err)
+	}
+	if len(week) != 0 {
+		t.Fatalf("días de %s = %d, se esperaba 0", otherBusinessID, len(week))
+	}
+}
+
+func TestPostgresHoursSinBusinessID(t *testing.T) {
+	repo := newPostgresRepo(t)
+
+	if _, err := repo.HoursByBusinessID(context.Background(), ""); !errors.Is(err, ErrEmptyBusinessID) {
+		t.Fatalf("se esperaba ErrEmptyBusinessID, se obtuvo %v", err)
+	}
+}

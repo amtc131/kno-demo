@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 const (
@@ -15,7 +16,11 @@ const (
 func newTestRepo() *MemoryRepository {
 	return NewMemoryRepository(
 		map[string]Business{
-			testPhoneNumberID: {ID: testBusinessID, Slug: "yin-barber", Name: "Yin Barber"},
+			testPhoneNumberID: {
+				ID: testBusinessID, Slug: "yin-barber", Name: "Yin Barber",
+				BookingURL: "https://ejemplo.test/reservas",
+				MapsURL:    "https://ejemplo.test/mapa",
+			},
 		},
 		map[string][]Service{
 			testBusinessID: {
@@ -24,6 +29,15 @@ func newTestRepo() *MemoryRepository {
 			},
 			otherBusinessID: {
 				{ID: "tinte", Name: "Tinte", PriceCents: 45000, Duration: "2 h"},
+			},
+		},
+		map[string][]DayHours{
+			testBusinessID: {
+				{Weekday: time.Monday, OpensMinutes: 480, ClosesMinutes: 1020},
+				{Weekday: time.Sunday, Closed: true},
+			},
+			otherBusinessID: {
+				{Weekday: time.Saturday, OpensMinutes: 600, ClosesMinutes: 1200},
 			},
 		},
 	)
@@ -137,7 +151,7 @@ func TestMemoryRepositoryCopiaLosDatos(t *testing.T) {
 	services := map[string][]Service{
 		testBusinessID: {{ID: "corte", Name: "Corte", PriceCents: 10000, Duration: "30 min"}},
 	}
-	repo := NewMemoryRepository(map[string]Business{}, services)
+	repo := NewMemoryRepository(map[string]Business{}, services, nil)
 
 	services[testBusinessID][0].Name = "Cambiado desde fuera"
 
@@ -147,5 +161,62 @@ func TestMemoryRepositoryCopiaLosDatos(t *testing.T) {
 	}
 	if list[0].Name != "Corte" {
 		t.Fatalf("el repositorio se mutó desde fuera: %q", list[0].Name)
+	}
+}
+
+func TestHoursByBusinessID(t *testing.T) {
+	repo := newTestRepo()
+
+	week, err := repo.HoursByBusinessID(context.Background(), testBusinessID)
+	if err != nil {
+		t.Fatalf("HoursByBusinessID devolvió error: %v", err)
+	}
+	if len(week) != 2 {
+		t.Fatalf("días = %d, se esperaban 2", len(week))
+	}
+}
+
+// El horario es tan tenant-scoped como el catálogo: el de un negocio no puede
+// contener días de otro.
+func TestHoursByBusinessIDNoMezclaNegocios(t *testing.T) {
+	repo := newTestRepo()
+	ctx := context.Background()
+
+	yin, err := repo.HoursByBusinessID(ctx, testBusinessID)
+	if err != nil {
+		t.Fatalf("HoursByBusinessID(%s): %v", testBusinessID, err)
+	}
+	maria, err := repo.HoursByBusinessID(ctx, otherBusinessID)
+	if err != nil {
+		t.Fatalf("HoursByBusinessID(%s): %v", otherBusinessID, err)
+	}
+
+	if len(maria) != 1 || maria[0].Weekday != time.Saturday {
+		t.Fatalf("el horario de %s no es el suyo: %+v", otherBusinessID, maria)
+	}
+	for _, d := range yin {
+		if d.Weekday == time.Saturday {
+			t.Fatalf("se coló el sábado de %s en %s", otherBusinessID, testBusinessID)
+		}
+	}
+}
+
+func TestHoursByBusinessIDVacioEsError(t *testing.T) {
+	repo := newTestRepo()
+
+	if _, err := repo.HoursByBusinessID(context.Background(), ""); !errors.Is(err, ErrEmptyBusinessID) {
+		t.Fatalf("se esperaba ErrEmptyBusinessID, se obtuvo %v", err)
+	}
+}
+
+func TestByPhoneNumberIDDevuelveLosEnlaces(t *testing.T) {
+	repo := newTestRepo()
+
+	b, err := repo.ByPhoneNumberID(context.Background(), testPhoneNumberID)
+	if err != nil {
+		t.Fatalf("ByPhoneNumberID: %v", err)
+	}
+	if b.BookingURL == "" || b.MapsURL == "" {
+		t.Fatalf("faltan los enlaces del negocio: %+v", b)
 	}
 }
