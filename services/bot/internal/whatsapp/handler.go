@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"time"
 
 	"github.com/amtc131/kno-demo/services/bot/internal/ai"
@@ -201,10 +202,38 @@ func (h *Handler) receive(w http.ResponseWriter, r *http.Request) {
 	// Sin mensajes de texto: estado de entrega, imagen, audio, reacción o algo
 	// que todavía no se atiende. Se acepta y no se hace nada.
 	for _, msg := range messages {
-		h.handleMessage(r, msg)
+		h.handleMessageSafely(r, msg)
 	}
 
 	httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+/*
+ * handleMessageSafely aísla el fallo de un mensaje del resto del webhook.
+ *
+ * Sin esto, un panic dejaría la petición sin respuesta: Meta la daría por
+ * fallida y la reintentaría, y como el mensaje ya está marcado como visto el
+ * reintento se descartaría por duplicado. El cliente se quedaría sin respuesta
+ * y el webhook acumularía fallos hasta que Meta lo desactivara.
+ *
+ * Se registra con la traza para que el fallo sea ruidoso en el log, no
+ * silencioso.
+ */
+func (h *Handler) handleMessageSafely(r *http.Request, msg TextMessage) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			h.logger.Error("pánico al procesar un mensaje",
+				slog.String("message_id", msg.ID),
+				slog.String("phone_number_id", msg.PhoneNumberID),
+				slog.String("status", "panic"),
+				slog.String("error_category", "panic"),
+				slog.Any("panic", recovered),
+				slog.String("stack", string(debug.Stack())),
+			)
+		}
+	}()
+
+	h.handleMessage(r, msg)
 }
 
 // handleMessage responde a un mensaje. Nunca devuelve error: lo que falle se

@@ -48,6 +48,9 @@ func run() error {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	slog.SetDefault(logger)
 
+	// readinessTimeout acota el ping de /ready: es una comprobación, no una espera.
+	const readinessTimeout = 2 * time.Second
+
 	provider, err := newProvider(cfg.AIProvider)
 	if err != nil {
 		return err
@@ -111,6 +114,34 @@ func run() error {
 			}
 		}
 
+		/*
+		 * Readiness: /health dice que el proceso vive, /ready que puede
+		 * atender un mensaje real.
+		 *
+		 * Sin PostgreSQL el bot no puede resolver el negocio de un
+		 * phone_number_id, así que aceptaría el webhook y no respondería a
+		 * nadie. Solo se monta con WhatsApp activo, que es cuando hay base.
+		 */
+		repo := business.NewPostgresRepository(pool)
+		mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithTimeout(r.Context(), readinessTimeout)
+			defer cancel()
+
+			if err := repo.Ping(ctx); err != nil {
+				logger.Warn("readiness: PostgreSQL no responde",
+					slog.String("error_category", "database"))
+				httpx.Error(w, http.StatusServiceUnavailable, "not_ready",
+					"la base de datos no responde")
+				return
+			}
+
+			httpx.JSON(w, http.StatusOK, map[string]string{
+				"status":   "ready",
+				"service":  cfg.ServiceName,
+				"database": "ok",
+			})
+		})
+
 		// Deduplicación en memoria y por instancia: cubre el reenvío de Meta,
 		// no un reinicio. Ver whatsapp.MemoryDeduplicator.
 		webhook, err := whatsapp.NewHandler(
@@ -122,7 +153,7 @@ func run() error {
 			},
 			client,
 			whatsapp.NewMemoryDeduplicator(whatsapp.DefaultDedupTTL),
-			business.NewPostgresRepository(pool),
+			repo,
 			interpreter,
 			logger,
 		)

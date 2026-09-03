@@ -598,6 +598,138 @@ Los logs registran `ai_used`, `intent`, `confidence`, `provider`, `latency_ms` y
 la categoría del error. Nunca el mensaje del cliente, el prompt ni la respuesta
 cruda del modelo.
 
+## Pilot Runbook
+
+Cómo operar el bot durante un piloto pequeño. Ningún valor real aparece aquí:
+solo nombres de variables.
+
+### 1. Base de datos y migraciones
+
+```bash
+docker compose up -d postgres
+make migrate-up        # aplica lo pendiente
+make migrate-status    # versión aplicada
+```
+
+Las migraciones corren solas al levantar el stack: el job `migrate` va antes que
+`api`, `bot` e `image`, y si falla los servicios no arrancan.
+
+### 2. Arrancar el bot
+
+```bash
+docker compose up -d bot
+docker compose logs -f bot
+```
+
+### 3. Variables requeridas
+
+Solo los nombres; los valores van en `.env`, que está en `.gitignore`.
+
+| Cuándo | Variables |
+| --- | --- |
+| Siempre | `DATABASE_URL` (obligatoria con WhatsApp activo) |
+| `WHATSAPP_ENABLED=true` | `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ACCESS_TOKEN`, `META_APP_SECRET`, `WHATSAPP_GRAPH_API_VERSION` |
+| `AI_ENABLED=true` | `AI_INTERPRETER`, `GEMINI_API_KEY` (solo con `gemini`), `AI_MODEL`, `AI_TIMEOUT`, `AI_MIN_CONFIDENCE`, `AI_MAX_REQUESTS_PER_MINUTE`, `AI_THINKING_LEVEL` |
+
+Ambos interruptores están en `false` por defecto. Si activas uno y le falta una
+variable, el servicio **no arranca** y dice cuál falta: es preferible a
+descubrirlo con el primer mensaje de un cliente.
+
+### 4. Comprobar que está vivo
+
+```bash
+curl -s localhost:8082/health   # el proceso responde
+curl -s localhost:8082/ready    # además, PostgreSQL contesta
+```
+
+`/ready` solo existe con WhatsApp activo y devuelve **503** si la base no
+responde. Es el que hay que mirar antes de dar por bueno el piloto: sin base no
+se puede resolver el negocio de un `phone_number_id` y no se contestaría a
+nadie.
+
+### 5. Leer los logs
+
+Cada mensaje deja una línea `respuesta resuelta` con el camino que tomó:
+
+| `path` | Qué pasó |
+| --- | --- |
+| `matcher` | Lo resolvió el matcher determinístico. Sin IA, sin coste. |
+| `ia` | El matcher no lo entendió y la interpretación del modelo se usó. |
+| `fallback` | Nadie lo entendió: el cliente recibió el saludo genérico. |
+| `confianza_baja` / `intencion_no_accionable` | El modelo contestó, pero no lo bastante bien. |
+
+Campos útiles: `business_id`, `message_id`, `phone_number_id`, `from`
+(enmascarado), `ai_used`, `interpreter`, `model`, `intent`, `confidence`,
+`attempts`, `latency_ms`, `error_category`, `provider_status`.
+
+Los `path=fallback` son la lista de trabajo: son los mensajes que hoy no se
+saben contestar.
+
+```bash
+docker compose logs bot | grep '"path":"fallback"'
+docker compose logs bot | grep '"ai_used":true'
+docker compose logs bot | grep '"level":"ERROR"'
+```
+
+Lo que **nunca** aparece en el log: el texto del cliente (solo su longitud), el
+prompt, la respuesta cruda del modelo, ninguna clave y el teléfono completo.
+
+### 6. Detenerlo
+
+```bash
+docker compose stop bot     # solo el bot
+docker compose down         # todo, conservando los datos
+```
+
+`make clean` borra el volumen de PostgreSQL. No es una forma de reiniciar: es
+una forma de perder los datos del piloto.
+
+### 7. Troubleshooting
+
+**El bot no arranca y menciona `DATABASE_URL`** — falta la variable con
+`WHATSAPP_ENABLED=true`, o PostgreSQL no está levantado. Comprueba
+`docker compose ps postgres` y que esté `healthy`.
+
+**Los mensajes entran pero nadie recibe respuesta** — busca
+`"status":"send_failed"` en el log. Un `Graph API respondió 401 (code=190)` es
+el access token de Meta caducado: los tokens temporales del panel duran ~24 h.
+Renuévalo en `.env` y `docker compose up -d bot`. `code=131030` significa que el
+destinatario no está en la lista de permitidos del número de prueba.
+
+**Meta no entrega nada** — no hay POST en el log. Comprueba, en este orden: que
+el túnel siga vivo y `GET <url>/health` dé 200; que la Callback URL en Meta sea
+la de ahora (un Quick Tunnel cambia de URL en cada arranque); y que la app esté
+suscrita a la WABA, no solo al campo `messages`.
+
+**La IA no responde** — busca `error_category`. `provider_503` o `provider_429`
+son saturación del proveedor: se reintenta una vez sola y luego cae al fallback.
+`timeout` significa que se pasó de `AI_TIMEOUT`. `rate_limited` es el tope local
+de `AI_MAX_REQUESTS_PER_MINUTE`, no del proveedor. En todos los casos el cliente
+recibe respuesta: la determinística.
+
+### 8. Límites conocidos del piloto
+
+No son bugs: son decisiones tomadas para no sobreconstruir antes de tiempo.
+
+- **Deduplicación en memoria y por instancia.** Cubre el reenvío de Meta, no un
+  reinicio del proceso ni un segundo contenedor. Con dos réplicas, un mensaje
+  podría contestarse dos veces.
+- **Límite de IA en memoria y por instancia.** `AI_MAX_REQUESTS_PER_MINUTE` es
+  por proceso; con varias réplicas el tope real se multiplica.
+- **Sin memoria conversacional.** Cada mensaje se atiende solo: no se recuerda lo
+  anterior ni se encadenan preguntas.
+- **Sin disponibilidad real de Setmore.** El bot da el enlace de reservas; no
+  sabe qué huecos hay ni confirma citas.
+- **Sin festivos ni excepciones por fecha.** El horario es el semanal publicado;
+  un día cerrado por fiesta se anunciaría como abierto.
+- **Sin horario partido.** Un tramo por día: no se puede modelar 8–13 y 16–20.
+- **Sin comprensión de horas concretas.** "¿Mañana a las 4 alcanzo?" responde el
+  horario del día, no si a esa hora hay hueco.
+- **Túnel temporal.** Con Cloudflare Quick Tunnel la URL cambia en cada
+  arranque y hay que actualizar la Callback URL en Meta.
+- **Token de Meta temporal.** Si se usa el del panel, caduca en ~24 h. Para el
+  piloto conviene un token de Usuario del Sistema, sin caducidad.
+
 ### Qué NO está conectado todavía
 
 Kafka y el procesamiento real de imágenes. Las interfaces (`events.Publisher`,

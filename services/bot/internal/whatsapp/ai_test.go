@@ -808,3 +808,41 @@ func TestBookingSoloCuandoLaIntencionEsReservar(t *testing.T) {
 		t.Fatalf("price debía resolver el servicio real: %q", precio)
 	}
 }
+
+/*
+ * Un pánico en un mensaje no puede tumbar el webhook.
+ *
+ * Sin aislarlo, Meta se quedaría sin respuesta, reintentaría, y el reintento se
+ * descartaría por duplicado: el cliente sin respuesta y el webhook acumulando
+ * fallos. Aquí se fuerza el pánico con un cliente que revienta al enviar.
+ */
+func TestPanicoEnUnMensajeNoTumbaElWebhook(t *testing.T) {
+	handler, err := NewHandler(
+		Config{VerifyToken: testVerifyToken, AppSecret: testAppSecret},
+		panicClient{},
+		NewMemoryDeduplicator(DefaultDedupTTL),
+		testBusinesses(),
+		nil,
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+	)
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	handler.Register(mux)
+
+	rec := post(mux, textPayload("wamid.panico", "hola"), "auto")
+
+	// A Meta se le sigue contestando 200: nada de reintentos en cadena.
+	if rec.Code != http.StatusOK {
+		t.Fatalf("código = %d, se esperaba 200", rec.Code)
+	}
+}
+
+// panicClient revienta al enviar, para provocar el pánico dentro del handler.
+type panicClient struct{}
+
+func (panicClient) SendText(context.Context, string, string, string) error {
+	panic("fallo simulado dentro del handler")
+}
