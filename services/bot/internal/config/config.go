@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/amtc131/kno-demo/services/bot/internal/ai"
 )
 
 // Config es todo lo que el servicio necesita saber del entorno.
@@ -22,6 +25,10 @@ type Config struct {
 	// el negocio al que pertenece cada mensaje.
 	DatabaseURL      string
 	DBConnectTimeout time.Duration
+
+	// IA. Apagada por defecto: con AI_ENABLED=false el bot se comporta
+	// exactamente como sin esta capa. Ver AIConfig.
+	AI AIConfig
 
 	// WhatsApp Cloud API. Ver WhatsAppConfig.
 	WhatsApp WhatsAppConfig
@@ -79,6 +86,11 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	aiCfg, err := loadAI()
+	if err != nil {
+		return Config{}, err
+	}
+
 	connectTimeout, err := time.ParseDuration(env("DB_CONNECT_TIMEOUT", "10s"))
 	if err != nil {
 		return Config{}, fmt.Errorf("DB_CONNECT_TIMEOUT inválido: %w", err)
@@ -98,6 +110,7 @@ func Load() (Config, error) {
 		ShutdownTimeout:  timeout,
 		DatabaseURL:      databaseURL,
 		DBConnectTimeout: connectTimeout,
+		AI:               aiCfg,
 		WhatsApp:         whatsapp,
 	}, nil
 }
@@ -153,4 +166,101 @@ func parseLevel(raw string) (slog.Level, error) {
 	default:
 		return 0, fmt.Errorf("LOG_LEVEL inválido: %q", raw)
 	}
+}
+
+/*
+ * AIConfig es la capa de interpretación.
+ *
+ * Enabled manda: apagada, el bot responde solo con su matcher determinístico,
+ * que es lo que hace hoy. Encendida, el modelo únicamente clasifica mensajes
+ * que el matcher no entiende; nunca escribe la respuesta al cliente.
+ *
+ * La API key no se registra nunca en el log.
+ */
+type AIConfig struct {
+	Enabled bool
+	// Provider elige la implementación: "mock" (reglas locales, sin red) o
+	// "gemini". Es distinta de AI_PROVIDER, que configura el proveedor de
+	// respuestas de la ruta de prueba /api/v1/messages/test.
+	Provider string
+	// APIKey autentica contra el proveedor.
+	APIKey string
+	// MaxRequestsPerMinute limita las llamadas reales al modelo. En memoria y
+	// por instancia: ver ai.RateLimited.
+	MaxRequestsPerMinute int
+	// Model es el identificador del modelo del proveedor.
+	Model string
+	// ThinkingLevel ajusta el razonamiento del modelo. Vacío usa el mínimo que
+	// fija el cliente; "none" no envía el campo.
+	ThinkingLevel string
+	// Timeout acota cada clasificación; MinConfidence es el umbral por debajo
+	// del cual la interpretación se descarta.
+	Timeout       time.Duration
+	MinConfidence float64
+}
+
+// ErrMissingAIKey detiene el arranque cuando se pide un proveedor real sin
+// credencial: es preferible no levantar a fallar en cada mensaje.
+var ErrMissingAIKey = errors.New(
+	"AI_ENABLED=true con AI_INTERPRETER=gemini exige GEMINI_API_KEY")
+
+// ErrUnknownAIProvider evita arrancar con un proveedor mal escrito.
+var ErrUnknownAIProvider = errors.New("AI_INTERPRETER desconocido")
+
+// loadAI lee la configuración del intérprete. Sin AI_ENABLED=true no se exige
+// nada: la capa simplemente no existe.
+func loadAI() (AIConfig, error) {
+	cfg := AIConfig{
+		Enabled:  env("AI_ENABLED", "false") == "true",
+		Provider: env("AI_INTERPRETER", "mock"),
+		APIKey:   os.Getenv("GEMINI_API_KEY"),
+		Model:    env("AI_MODEL", ai.DefaultModel),
+		// Vacío = el nivel por defecto del cliente; "none" no manda el campo.
+		ThinkingLevel: os.Getenv("AI_THINKING_LEVEL"),
+	}
+
+	timeout, err := time.ParseDuration(env("AI_TIMEOUT", "5s"))
+	if err != nil {
+		return AIConfig{}, fmt.Errorf("AI_TIMEOUT inválido: %w", err)
+	}
+	if timeout <= 0 {
+		return AIConfig{}, fmt.Errorf("AI_TIMEOUT debe ser mayor que cero, es %s", timeout)
+	}
+	cfg.Timeout = timeout
+
+	confidence, err := strconv.ParseFloat(env("AI_MIN_CONFIDENCE", "0.75"), 64)
+	if err != nil {
+		return AIConfig{}, fmt.Errorf("AI_MIN_CONFIDENCE inválido: %w", err)
+	}
+	if confidence <= 0 || confidence > 1 {
+		return AIConfig{}, fmt.Errorf(
+			"AI_MIN_CONFIDENCE debe estar en (0,1], es %v", confidence)
+	}
+	cfg.MinConfidence = confidence
+
+	maxPerMinute, err := strconv.Atoi(env("AI_MAX_REQUESTS_PER_MINUTE", "20"))
+	if err != nil {
+		return AIConfig{}, fmt.Errorf("AI_MAX_REQUESTS_PER_MINUTE inválido: %w", err)
+	}
+	if maxPerMinute < 0 {
+		return AIConfig{}, fmt.Errorf(
+			"AI_MAX_REQUESTS_PER_MINUTE no puede ser negativo, es %d", maxPerMinute)
+	}
+	cfg.MaxRequestsPerMinute = maxPerMinute
+
+	if !cfg.Enabled {
+		return cfg, nil
+	}
+
+	switch cfg.Provider {
+	case "mock":
+	case "gemini":
+		if cfg.APIKey == "" {
+			return AIConfig{}, ErrMissingAIKey
+		}
+	default:
+		return AIConfig{}, fmt.Errorf("%w: %q", ErrUnknownAIProvider, cfg.Provider)
+	}
+
+	return cfg, nil
 }

@@ -12,7 +12,8 @@ import (
 
 // businessColumns es la proyección única del negocio, declarada una sola vez
 // para que no pueda desalinearse con el Scan.
-const businessColumns = `id, slug, name, COALESCE(booking_url, ''), COALESCE(maps_url, '')`
+const businessColumns = `id, slug, name,
+	COALESCE(booking_url, ''), COALESCE(maps_url, ''), COALESCE(timezone, '')`
 
 // PostgresRepository lee del esquema de infrastructure/postgres/init.sql.
 //
@@ -49,7 +50,7 @@ func (r *PostgresRepository) ByPhoneNumberID(ctx context.Context, phoneNumberID 
 
 	var b Business
 	err := r.pool.QueryRow(ctx, query, phoneNumberID).
-		Scan(&b.ID, &b.Slug, &b.Name, &b.BookingURL, &b.MapsURL)
+		Scan(&b.ID, &b.Slug, &b.Name, &b.BookingURL, &b.MapsURL, &b.Timezone)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Se traduce al error del dominio: quien llama no debe conocer pgx.
 		return Business{}, ErrNotFound

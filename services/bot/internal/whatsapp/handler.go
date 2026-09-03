@@ -1,12 +1,15 @@
 package whatsapp
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 
+	"github.com/amtc131/kno-demo/services/bot/internal/ai"
 	"github.com/amtc131/kno-demo/services/bot/internal/business"
 	"github.com/amtc131/kno-demo/services/bot/internal/httpx"
 )
@@ -18,6 +21,21 @@ const WebhookPath = "/webhooks/whatsapp"
 // pocos KB; sin límite, cualquiera podría agotar la memoria del servicio.
 const maxWebhookBytes = 128 << 10
 
+const (
+	/*
+	 * DefaultAITimeout es el presupuesto TOTAL de una interpretación: cubre el
+	 * primer intento, la espera del reintento y el segundo.
+	 *
+	 * Cinco segundos porque una llamada real medida tardó ~3.3 s y hay que dejar
+	 * sitio al reintento sin que el cliente se quede esperando en WhatsApp.
+	 */
+	DefaultAITimeout = 5 * time.Second
+
+	// DefaultAIMinConfidence es conservador a propósito: ante la duda, el
+	// comportamiento determinístico de siempre.
+	DefaultAIMinConfidence = 0.75
+)
+
 // Handler atiende el webhook de WhatsApp Cloud API.
 type Handler struct {
 	verifyToken string
@@ -25,7 +43,13 @@ type Handler struct {
 	client      Client
 	dedup       MessageDeduplicator
 	businesses  business.Repository
-	logger      *slog.Logger
+
+	// Opcionales: sin intérprete el bot funciona exactamente como sin IA.
+	interpreter     ai.Interpreter
+	aiTimeout       time.Duration
+	aiMinConfidence float64
+
+	logger *slog.Logger
 }
 
 // Config es lo que el handler necesita del entorno. Los secretos llegan por
@@ -33,16 +57,29 @@ type Handler struct {
 type Config struct {
 	VerifyToken string
 	AppSecret   string
+
+	// AITimeout acota cada llamada al intérprete. AIMinConfidence es el umbral
+	// por debajo del cual la interpretación se descarta. Solo se usan cuando se
+	// pasa un Interpreter; con valores no válidos se aplican los de por defecto.
+	AITimeout       time.Duration
+	AIMinConfidence float64
 }
 
 // ErrMissingSecrets impide montar un webhook que no pueda autenticar a Meta.
 var ErrMissingSecrets = errors.New("whatsapp: faltan el verify token o el app secret")
 
+/*
+ * NewHandler monta el webhook.
+ *
+ * interpreter es opcional: con nil, el bot se comporta exactamente como antes
+ * de que existiera la IA. No hay ninguna otra diferencia de configuración.
+ */
 func NewHandler(
 	cfg Config,
 	client Client,
 	dedup MessageDeduplicator,
 	businesses business.Repository,
+	interpreter ai.Interpreter,
 	logger *slog.Logger,
 ) (*Handler, error) {
 	if cfg.VerifyToken == "" || cfg.AppSecret == "" {
@@ -57,13 +94,23 @@ func NewHandler(
 		return nil, errors.New("whatsapp: el handler necesita el repositorio de negocios")
 	}
 
+	if cfg.AITimeout <= 0 {
+		cfg.AITimeout = DefaultAITimeout
+	}
+	if cfg.AIMinConfidence <= 0 || cfg.AIMinConfidence > 1 {
+		cfg.AIMinConfidence = DefaultAIMinConfidence
+	}
+
 	return &Handler{
-		verifyToken: cfg.VerifyToken,
-		appSecret:   cfg.AppSecret,
-		client:      client,
-		dedup:       dedup,
-		businesses:  businesses,
-		logger:      logger,
+		verifyToken:     cfg.VerifyToken,
+		appSecret:       cfg.AppSecret,
+		client:          client,
+		dedup:           dedup,
+		businesses:      businesses,
+		interpreter:     interpreter,
+		aiTimeout:       cfg.AITimeout,
+		aiMinConfidence: cfg.AIMinConfidence,
+		logger:          logger,
 	}, nil
 }
 
@@ -244,14 +291,17 @@ func (h *Handler) handleMessage(r *http.Request, msg TextMessage) {
 		slog.Int("hours", len(hours)),
 	)
 
-	// Reply recibe el contexto ya resuelto: no consulta nada por su cuenta y
-	// solo puede ver los datos de este negocio.
-	answer := Reply(ReplyContext{
+	// El contexto llega ya resuelto y acotado por business_id: ni el matcher ni
+	// el intérprete consultan nada por su cuenta.
+	rc := ReplyContext{
 		Business: biz,
 		Services: services,
 		Hours:    hours,
+		Now:      time.Now(),
 		Text:     msg.Text,
-	})
+	}
+
+	answer := h.answerFor(ctx, rc, log)
 
 	if err := h.client.SendText(ctx, msg.PhoneNumberID, NormalizeRecipient(msg.From), answer); err != nil {
 		log.Error("no se pudo responder por WhatsApp",
@@ -262,4 +312,119 @@ func (h *Handler) handleMessage(r *http.Request, msg TextMessage) {
 	}
 
 	log.Info("respuesta enviada", slog.String("status", "sent"))
+}
+
+/*
+ * answerFor decide qué contestar: primero el matcher, y solo si no entiende,
+ * el modelo.
+ *
+ * La IA es opcional de principio a fin. Si no está configurada, si falla, si
+ * tarda, si devuelve algo que no cumple el contrato o si no está segura, el
+ * mensaje acaba en la misma respuesta que daría el bot sin ella. Nunca se
+ * propaga un fallo del modelo al cliente ni a Meta.
+ */
+func (h *Handler) answerFor(ctx context.Context, rc ReplyContext, log *slog.Logger) string {
+	if answer, ok := fastReply(rc); ok {
+		log.Info("respuesta resuelta", slog.Bool("ai_used", false), slog.String("path", "matcher"))
+		return answer
+	}
+
+	if h.interpreter == nil {
+		log.Info("respuesta resuelta", slog.Bool("ai_used", false), slog.String("path", "fallback"))
+		return defaultReply
+	}
+
+	// El contexto es el presupuesto TOTAL de la interpretación: cubre el primer
+	// intento, la espera del reintento y el segundo.
+	interpretCtx, cancel := context.WithTimeout(ctx, h.aiTimeout)
+	defer cancel()
+
+	started := time.Now()
+	interpretation, err := h.interpreter.Interpret(interpretCtx, rc.Text)
+	latency := time.Since(started)
+
+	// El texto del cliente, el prompt y la respuesta cruda del modelo no se
+	// registran nunca: solo qué se decidió y cuánto costó.
+	log = log.With(
+		slog.String("interpreter", h.interpreter.Name()),
+		slog.String("model", ai.ModelOf(h.interpreter)),
+		slog.Int64("latency_ms", latency.Milliseconds()),
+	)
+
+	if err != nil {
+		failed := log.With(slog.String("error_category", errorCategory(err)))
+		if attempts := ai.AttemptsOf(err); attempts > 0 {
+			failed = failed.With(slog.Int("attempts", attempts))
+		}
+		if status := providerStatus(err); status > 0 {
+			failed = failed.With(slog.Int("provider_status", status))
+		}
+
+		failed.Warn("la interpretación falló: se responde sin IA")
+		return defaultReply
+	}
+
+	log = log.With(
+		slog.Int("attempts", interpretation.Attempts),
+		slog.String("intent", string(interpretation.Intent)),
+		slog.Float64("confidence", interpretation.Confidence),
+	)
+
+	if interpretation.Confidence < h.aiMinConfidence {
+		log.Info("respuesta resuelta",
+			slog.Bool("ai_used", false),
+			slog.String("path", "confianza_baja"),
+			slog.String("error_category", "low_confidence"))
+		return defaultReply
+	}
+
+	answer, ok := ReplyFor(rc, interpretation)
+	if !ok {
+		log.Info("respuesta resuelta",
+			slog.Bool("ai_used", false),
+			slog.String("path", "intencion_no_accionable"),
+			slog.String("error_category", "invalid_response"))
+		return defaultReply
+	}
+
+	log.Info("respuesta resuelta", slog.Bool("ai_used", true), slog.String("path", "ia"))
+	return answer
+}
+
+/*
+ * errorCategory agrupa el fallo sin sacar detalles del proveedor al log.
+ *
+ * Los transitorios se nombran aparte —429 y 503— porque son los que deciden si
+ * hay que subir el límite, esperar al proveedor o mirar otra cosa.
+ */
+func errorCategory(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "timeout"
+	case errors.Is(err, ai.ErrRateLimited):
+		return "rate_limited"
+	case errors.Is(err, ai.ErrInvalidInterpretation):
+		return "invalid_response"
+	}
+
+	switch providerStatus(err) {
+	case 0:
+		return "provider_error"
+	case 429:
+		return "provider_429"
+	case 503:
+		return "provider_503"
+	default:
+		return "provider_error"
+	}
+}
+
+// providerStatus devuelve el código HTTP del proveedor, o 0 si el fallo no vino
+// de una respuesta suya.
+func providerStatus(err error) int {
+	var apiErr *ai.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.StatusCode
+	}
+	return 0
 }

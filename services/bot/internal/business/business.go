@@ -34,6 +34,11 @@ type Business struct {
 	// el bot prefiere decir que no los tiene a inventarlos.
 	BookingURL string
 	MapsURL    string
+
+	// Timezone es el nombre IANA de la zona del negocio ("America/Mexico_City").
+	// Vacío mientras no se conozca: sin ella no se puede decir si está abierto
+	// ahora, y suponer la del servidor daría una respuesta equivocada.
+	Timezone string
 }
 
 // Service es un servicio del catálogo tal y como está hoy en el esquema.

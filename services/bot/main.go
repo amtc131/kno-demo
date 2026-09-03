@@ -10,6 +10,17 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
+
+	/*
+	 * Base de zonas horarias embebida en el binario.
+	 *
+	 * La imagen final es alpine sin el paquete tzdata, así que sin esto
+	 * time.LoadLocation("America/Mexico_City") fallaría en producción y el bot
+	 * no podría decir si un negocio está abierto ahora. Es stdlib: no añade
+	 * dependencias, solo peso al binario.
+	 */
+	_ "time/tzdata"
 
 	"github.com/amtc131/kno-demo/packages/events"
 	"github.com/amtc131/kno-demo/services/bot/internal/ai"
@@ -84,16 +95,35 @@ func run() error {
 		}
 		defer pool.Close()
 
+		/*
+		 * Intérprete opcional.
+		 *
+		 * Con AI_ENABLED=false se pasa nil y el bot responde exactamente como
+		 * antes de que existiera esta capa: el matcher determinístico y nada
+		 * más. El modelo nunca escribe la respuesta al cliente; solo clasifica
+		 * lo que el matcher no entiende.
+		 */
+		var interpreter ai.Interpreter
+		if cfg.AI.Enabled {
+			interpreter, err = newInterpreter(cfg.AI)
+			if err != nil {
+				return err
+			}
+		}
+
 		// Deduplicación en memoria y por instancia: cubre el reenvío de Meta,
 		// no un reinicio. Ver whatsapp.MemoryDeduplicator.
 		webhook, err := whatsapp.NewHandler(
 			whatsapp.Config{
-				VerifyToken: cfg.WhatsApp.VerifyToken,
-				AppSecret:   cfg.WhatsApp.AppSecret,
+				VerifyToken:     cfg.WhatsApp.VerifyToken,
+				AppSecret:       cfg.WhatsApp.AppSecret,
+				AITimeout:       cfg.AI.Timeout,
+				AIMinConfidence: cfg.AI.MinConfidence,
 			},
 			client,
 			whatsapp.NewMemoryDeduplicator(whatsapp.DefaultDedupTTL),
 			business.NewPostgresRepository(pool),
+			interpreter,
 			logger,
 		)
 		if err != nil {
@@ -104,6 +134,9 @@ func run() error {
 		logger.Info("webhook de WhatsApp activo",
 			slog.String("path", whatsapp.WebhookPath),
 			slog.String("graph_api_version", cfg.WhatsApp.GraphAPIVersion),
+			slog.Bool("ai_enabled", cfg.AI.Enabled),
+			slog.String("ai_interpreter", cfg.AI.Provider),
+			slog.String("ai_model", cfg.AI.Model),
 		)
 	}
 
@@ -146,4 +179,45 @@ func newProvider(name string) (ai.Provider, error) {
 	default:
 		return nil, errors.New("AI_PROVIDER desconocido: " + name)
 	}
+}
+
+/*
+ * newInterpreter elige la implementación del clasificador y le pone el techo
+ * de llamadas por minuto. Añadir otro proveedor es un caso más aquí.
+ */
+func newInterpreter(cfg config.AIConfig) (ai.Interpreter, error) {
+	var (
+		interpreter ai.Interpreter
+		err         error
+	)
+
+	switch cfg.Provider {
+	case "mock":
+		interpreter = ai.NewMockInterpreter()
+	case "gemini":
+		interpreter, err = ai.NewGeminiInterpreter(ai.GeminiConfig{
+			APIKey:        cfg.APIKey,
+			Model:         cfg.Model,
+			Timeout:       cfg.Timeout,
+			ThinkingLevel: cfg.ThinkingLevel,
+		})
+	default:
+		return nil, errors.New("AI_INTERPRETER desconocido: " + cfg.Provider)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	/*
+	 * El orden importa: el límite va FUERA del reintento.
+	 *
+	 * Así una interpretación del cliente consume una unidad de cuota, y el
+	 * segundo intento del mismo mensaje no consume otra. Al revés, un pico de
+	 * 503 gastaría la cuota al doble de velocidad.
+	 */
+	return ai.NewRateLimited(
+		ai.NewRetrying(interpreter, ai.DefaultRetryBackoff),
+		cfg.MaxRequestsPerMinute,
+		time.Minute,
+	), nil
 }

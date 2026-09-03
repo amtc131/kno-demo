@@ -278,16 +278,49 @@ services/api      Go · resuelve negocios (tenants)
 services/bot      Go · responde mensajes con un proveedor de IA
 services/image    Go · recibe imágenes y las encola
 packages/events   Go · contrato de eventos (Publisher, sin broker todavía)
-infrastructure/   Esquema de PostgreSQL
+infrastructure/postgres/migrations   Migraciones versionadas de PostgreSQL
 ```
 
 ### Levantar todo
 
 ```bash
-make up          # Postgres + los tres servicios
+make up          # Postgres + migraciones + los tres servicios
 make logs
 make down
 ```
+
+### Migraciones de PostgreSQL
+
+`infrastructure/postgres/migrations/` es **la única fuente de verdad del
+esquema**. Ya no existe `init.sql`: no hay dos sitios que mantener.
+
+Las aplica [golang-migrate](https://github.com/golang-migrate/migrate), usado
+solo como imagen de Docker (`migrate/migrate`), así que no hay nada que
+instalar ni ninguna dependencia de Go nueva. En `docker-compose.yml` es un job
+de un solo uso: corre al levantar el stack, y `api`, `bot` e `image` esperan a
+que termine bien. Ningún servicio migra por su cuenta al arrancar.
+
+```bash
+make migrate-up        # aplica lo pendiente
+make migrate-status    # versión aplicada + migraciones del repo
+make migrate-version   # solo la versión
+```
+
+Para añadir un cambio de esquema se crea el siguiente archivo
+`00000N_lo_que_hace.up.sql` y se ejecuta `make migrate-up`. **Una migración ya
+aplicada no se edita**: se corrige con otra nueva. Son forward-only a propósito;
+un `down` automático sobre datos reales es más peligroso que útil.
+
+Si una migración falla, `migrate` marca la versión como `dirty` y se detiene:
+hay que arreglar el SQL y luego `make migrate-baseline VERSION=<la anterior>`
+antes de reintentar.
+
+Para una base que **ya tiene el esquema** pero no la tabla de versiones (el caso
+de un entorno migrado a mano), `make migrate-baseline VERSION=n` registra la
+versión **sin ejecutar SQL**.
+
+> Borrar el volumen nunca es el mecanismo para migrar. `make clean` destruye los
+> datos y solo sirve para empezar de cero a propósito.
 
 | Servicio | Puerto | Endpoints |
 | --- | --- | --- |
@@ -483,8 +516,90 @@ cd services/api
 TEST_DATABASE_URL="postgres://kno:kno@localhost:5432/kno?sslmode=disable" go test ./... -run Postgres
 ```
 
+### La capa de interpretación (IA)
+
+El bot usa un LLM **solo para entender**, nunca para responder. Apagada por
+defecto (`AI_ENABLED=false`), y con ella apagada el comportamiento es idéntico
+al de siempre.
+
+```
+mensaje → matcher determinístico (camino rápido)
+        → si no lo entiende: el modelo clasifica la intención
+        → Go valida el JSON contra un enum cerrado
+        → Go responde con Business / Services / Hours de PostgreSQL
+```
+
+Lo que el modelo **puede** devolver es un objeto pequeño y validado: una
+intención de una lista cerrada, dos pistas de texto acotadas y una confianza.
+Lo que **no** puede hacer: escribir la respuesta al cliente, inventar un precio,
+un horario, una ubicación o un enlace, ver el catálogo, decidir el negocio o
+ejecutar nada. Las pistas se resuelven contra los datos reales: si el modelo
+sugiere un servicio que no existe, el bot responde con el catálogo, no con el
+invento.
+
+Todo lo que el matcher entiende (`ping`, `servicios`, `precios`, `quiero una
+cita`, `ubicación`, `horarios`, `abren hoy`, `están abiertos ahora`…) se responde
+**sin llamar al modelo**.
+
+Ante un 429 o un 503 se reintenta **una sola vez**, con ~200 ms de espera, dentro
+del mismo presupuesto. Cualquier otro fallo —4xx, JSON inválido, cancelación— no
+se reintenta. Un reintento del mismo mensaje **no** consume una segunda unidad de
+`AI_MAX_REQUESTS_PER_MINUTE`.
+
+Si el proveedor falla, tarda más de `AI_TIMEOUT`, devuelve JSON inválido, una
+intención fuera del enum, una confianza por debajo de `AI_MIN_CONFIDENCE` o se
+agota `AI_MAX_REQUESTS_PER_MINUTE`, el bot responde como si la IA no existiera.
+A Meta siempre se le contesta 200.
+
+El proveedor real es **Gemini** por `net/http`, con `responseSchema` para que la
+salida venga ya estructurada. Aun así, `ai.ParseInterpretation` en Go sigue
+siendo la frontera de confianza: valida el enum, el rango de `confidence` y la
+longitud de las pistas aunque el esquema del proveedor ya lo prometa.
+
+Para probar el clasificador sin WhatsApp:
+
+```bash
+GEMINI_API_KEY=... go run ./cmd/ai-test "quiero quedar fresh, qué manejan?"
+GEMINI_API_KEY=... go run ./cmd/ai-test -probe "hola"   # aísla qué capa falla
+```
+
+Imprime el modelo y el timeout que está usando, y por frase: `intent`, las
+pistas, `confidence`, `latency_ms`, `usable_by_go` y los tokens. Ante un fallo
+distingue `error=provider status=... provider_message=...` de
+`error=timeout timeout_source=context|http_client`. Nunca la clave, el prompt ni
+la respuesta cruda.
+
+`-probe` envía la petición por capas y se detiene en la primera que incumple lo
+que se le exige. Lo exigido sube con lo enviado: A `contents`, B
+`+systemInstruction` y C `+temperature/maxOutputTokens` solo piden que llegue
+texto —una respuesta libre ahí es un éxito de la API, no un fallo—; D
+`+responseMimeType` informa si el texto es JSON sin exigirlo; E `+responseSchema`
+y F `+thinkingLevel` ya exigen JSON válido y que pase `ParseInterpretation`.
+
+Cada capa reporta por separado `transport`, `http_status`, `text_received`,
+`json_valid`, `interpretation_valid`, `finish_reason`, `latency_ms` y los
+tokens. El texto generado nunca se imprime.
+
+| Variable | Por defecto | Qué hace |
+| --- | --- | --- |
+| `AI_ENABLED` | `false` | Enciende la capa |
+| `AI_INTERPRETER` | `gemini` | `gemini` o `mock` (reglas locales, sin red ni clave) |
+| `GEMINI_API_KEY` | — | Obligatoria solo con `gemini` y `AI_ENABLED=true` |
+| `AI_MODEL` | `gemini-3.5-flash-lite` | Modelo del proveedor (p50 728 ms medido; cualquier otro se prueba sin tocar código) |
+| `AI_THINKING_LEVEL` | vacío (= `minimal`) | Razonamiento del modelo; `none` omite el campo |
+| `AI_TIMEOUT` | `5s` | Presupuesto TOTAL de una interpretación: primer intento + espera + reintento |
+| `AI_MIN_CONFIDENCE` | `0.75` | Umbral por debajo del cual se ignora |
+| `AI_MAX_REQUESTS_PER_MINUTE` | `20` | Techo de llamadas al modelo, por instancia |
+
+`AI_INTERPRETER` es distinta de `AI_PROVIDER`, que sigue configurando el
+proveedor de la ruta de prueba `/api/v1/messages/test`.
+
+Los logs registran `ai_used`, `intent`, `confidence`, `provider`, `latency_ms` y
+la categoría del error. Nunca el mensaje del cliente, el prompt ni la respuesta
+cruda del modelo.
+
 ### Qué NO está conectado todavía
 
-Kafka, OpenAI/Gemini, WhatsApp y el procesamiento real de imágenes. Las interfaces
-(`events.Publisher`, `ai.Provider`) ya están puestas para que entren sin reescribir
-los servicios. El frontend todavía no consume la API: sigue con sus datos locales.
+Kafka y el procesamiento real de imágenes. Las interfaces (`events.Publisher`,
+`ai.Provider`) ya están puestas para que entren sin reescribir los servicios. El
+frontend todavía no consume la API: sigue con sus datos locales.

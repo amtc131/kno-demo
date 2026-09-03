@@ -45,8 +45,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
-          # Sin dependencias externas: no hay go.sum que cachear.
-          cache: false
+          cache-dependency-path: "**/go.sum"
 
       - name: go vet
         working-directory: ${{ matrix.module }}
@@ -68,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [api, image]
+        service: [api, bot, image]
 
     services:
       postgres:
@@ -92,11 +91,25 @@ jobs:
         with:
           go-version: "1.23"
 
-      # El mismo esquema que usa docker-compose: una sola fuente de verdad.
-      - name: Aplicar el esquema
-        env:
-          PGPASSWORD: kno
-        run: psql -h localhost -U kno -d kno -v ON_ERROR_STOP=1 -f infrastructure/postgres/init.sql
+      # Las migraciones son la única fuente de verdad del esquema: se aplican
+      # desde cero igual que en cualquier entorno. Si una falla, el job falla.
+      - name: Aplicar las migraciones
+        run: >-
+          docker run --rm --network host
+          -v "$PWD/infrastructure/postgres/migrations:/migrations:ro"
+          migrate/migrate:v4.18.1
+          -path /migrations
+          -database "postgres://kno:kno@localhost:5432/kno?sslmode=disable"
+          up
+
+      - name: Comprobar la versión de esquema
+        run: >-
+          docker run --rm --network host
+          -v "$PWD/infrastructure/postgres/migrations:/migrations:ro"
+          migrate/migrate:v4.18.1
+          -path /migrations
+          -database "postgres://kno:kno@localhost:5432/kno?sslmode=disable"
+          version
 
       - name: go test (integración)
         working-directory: services/${{ matrix.service }}

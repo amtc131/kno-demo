@@ -195,3 +195,19 @@ func TestPostgresHoursSinBusinessID(t *testing.T) {
 		t.Fatalf("se esperaba ErrEmptyBusinessID, se obtuvo %v", err)
 	}
 }
+
+func TestPostgresBusinessTraeElTimezone(t *testing.T) {
+	repo := newPostgresRepo(t)
+
+	b, err := repo.ByPhoneNumberID(context.Background(), testPhoneNumberID)
+	if err != nil {
+		t.Fatalf("ByPhoneNumberID: %v", err)
+	}
+	if b.Timezone == "" {
+		t.Fatal("timezone vacío: el seed no llegó")
+	}
+	// Debe ser una zona que el sistema reconozca, no un texto cualquiera.
+	if _, err := time.LoadLocation(b.Timezone); err != nil {
+		t.Fatalf("timezone no cargable: %v", err)
+	}
+}

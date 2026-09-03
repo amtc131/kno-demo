@@ -11,12 +11,30 @@ services:
       - "5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      - ./infrastructure/postgres/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U kno -d kno"]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # ---------------------------------------------------------------------------
+  # Migraciones del esquema.
+  #
+  # Un job de un solo uso, no un servicio: corre, aplica lo pendiente y termina.
+  # api, bot e image esperan a que haya terminado bien, así que la base nunca se
+  # migra desde tres procesos a la vez ni se atiende tráfico con el esquema a
+  # medias. golang-migrate se usa solo como imagen: ningún módulo Go lo importa.
+  # ---------------------------------------------------------------------------
+  migrate:
+    image: migrate/migrate:v4.18.1
+    volumes:
+      - ./infrastructure/postgres/migrations:/migrations:ro
+    command:
+      ["-path", "/migrations", "-database", "postgres://kno:kno@postgres:5432/kno?sslmode=disable", "up"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   api:
     build:
@@ -56,6 +74,8 @@ services:
     ports:
       - "8081:8081"
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       # No hace falta que el servicio de imágenes esté listo para arrancar (solo
@@ -86,7 +106,23 @@ services:
       META_APP_SECRET: ${META_APP_SECRET:-}
       WHATSAPP_GRAPH_API_VERSION: ${WHATSAPP_GRAPH_API_VERSION:-v21.0}
       WHATSAPP_HTTP_TIMEOUT: ${WHATSAPP_HTTP_TIMEOUT:-5s}
+      # Interpretación con un LLM. Apagada por defecto: el bot funciona igual
+      # sin ella. El modelo solo clasifica lo que el matcher no entiende; nunca
+      # escribe la respuesta ni ve el catálogo, los precios ni los enlaces.
+      AI_ENABLED: ${AI_ENABLED:-false}
+      AI_INTERPRETER: ${AI_INTERPRETER:-gemini}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gemini-3.5-flash-lite}
+      # Los modelos 3.x razonan por defecto; para clasificar una frase eso solo
+      # añade latencia. Vacío = mínimo; "none" no envía el campo.
+      AI_THINKING_LEVEL: ${AI_THINKING_LEVEL:-}
+      AI_TIMEOUT: ${AI_TIMEOUT:-5s}
+      AI_MIN_CONFIDENCE: ${AI_MIN_CONFIDENCE:-0.75}
+      # Techo de llamadas al modelo por instancia. En memoria: ver ai.RateLimited.
+      AI_MAX_REQUESTS_PER_MINUTE: ${AI_MAX_REQUESTS_PER_MINUTE:-20}
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
     ports:
@@ -122,6 +158,8 @@ services:
     volumes:
       - image-data:/data/images
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
 

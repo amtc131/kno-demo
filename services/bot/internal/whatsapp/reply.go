@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/amtc131/kno-demo/services/bot/internal/ai"
 	"github.com/amtc131/kno-demo/services/bot/internal/business"
 )
 
@@ -55,7 +56,13 @@ type ReplyContext struct {
 	Business business.Business
 	Services []business.Service
 	Hours    []business.DayHours
-	Text     string
+
+	// Now es el instante desde el que se leen "hoy", "mañana" y "ahora". Lo pone
+	// quien llama —en producción, time.Now()— para que la lógica temporal sea
+	// comprobable con una fecha fija en los tests.
+	Now time.Time
+
+	Text string
 }
 
 /*
@@ -68,58 +75,178 @@ type ReplyContext struct {
  *  2. reserva     — "quiero agendar un corte" es una intención de reservar, no
  *                   una consulta de precio: quien quiere cita quiere el enlace.
  *  3. ubicación   — "cómo llegar" no admite otra lectura.
- *  4. horario     — antes que servicios porque "a qué hora abren" contiene
- *                   palabras que también aparecen en los nombres.
- *  5. servicios   — catálogo, precios y servicio concreto.
- *  6. saludo      — lo que no se reconoce.
+ *  4. tiempo      — hoy, mañana, ahora o un día con nombre: "a qué hora
+ *                   cierran hoy" lleva palabras de horario, pero lo que
+ *                   preguntó el cliente es por un día concreto.
+ *  5. horario     — la semana completa.
+ *  6. servicios   — catálogo, precios y servicio concreto.
+ *  7. saludo      — lo que no se reconoce.
  *
  * Nunca inventa: si falta el dato, lo dice; si la pregunta encaja con varios
  * servicios, los muestra todos y deja elegir al cliente.
  */
 func Reply(rc ReplyContext) string {
+	if answer, ok := fastReply(rc); ok {
+		return answer
+	}
+	return defaultReply
+}
+
+/*
+ * fastReply es el matcher determinístico: el camino rápido y el único que se
+ * usa cuando la IA está apagada.
+ *
+ * Devuelve ok=false solo cuando no reconoce nada. Ese "no lo reconozco" es la
+ * única puerta por la que se llama al modelo: todo lo que aquí se entiende se
+ * responde sin salir del proceso.
+ */
+func fastReply(rc ReplyContext) (string, bool) {
 	if strings.EqualFold(strings.TrimSpace(rc.Text), "ping") {
-		return pongReply
+		return pongReply, true
 	}
 
 	tokens := tokenize(rc.Text)
 
 	switch {
 	case mentionsAny(tokens, bookingWords):
-		if rc.Business.BookingURL == "" {
-			return noBookingReply
-		}
-		return bookingHeader + "\n" + rc.Business.BookingURL
-
+		return bookingAnswer(rc.Business), true
 	case mentionsAny(tokens, locationWords):
-		if rc.Business.MapsURL == "" {
-			return noMapsReply
-		}
-		return locationHeader + "\n" + rc.Business.MapsURL
+		return locationAnswer(rc.Business), true
+	}
 
-	case mentionsAny(tokens, hoursWords):
+	// Antes que el horario general: "a qué hora cierran hoy" lleva palabras de
+	// ambas intenciones y la del día concreto es la que respondió el cliente.
+	if answer, ok := timeAnswer(rc, tokens); ok {
+		return answer, true
+	}
+
+	if mentionsAny(tokens, hoursWords) {
+		return weeklyHours(rc.Hours), true
+	}
+
+	return servicesAnswer(rc, tokens)
+}
+
+/*
+ * ReplyFor responde a partir de una interpretación ya validada.
+ *
+ * No es un segundo sistema de respuestas: cada intención cae en la misma
+ * función determinística que usa el fast path, con los mismos datos reales. El
+ * modelo solo eligió por cuál entrar; ni una palabra suya llega al cliente.
+ */
+func ReplyFor(rc ReplyContext, in ai.Interpretation) (string, bool) {
+	switch in.Intent {
+	case ai.IntentGreeting:
+		return defaultReply, true
+
+	case ai.IntentBooking:
+		return bookingAnswer(rc.Business), true
+
+	case ai.IntentLocation:
+		return locationAnswer(rc.Business), true
+
+	case ai.IntentServices:
+		return catalogAnswer(rc.Services), true
+
+	case ai.IntentPrice:
+		// La pista del modelo se resuelve contra el catálogo real; si no encaja
+		// con nada, se muestra el catálogo entero en vez de inventar un precio.
+		if answer, ok := servicesAnswer(rc, tokenize(in.ServiceHint)); ok {
+			return answer, true
+		}
+		return catalogAnswer(rc.Services), true
+
+	case ai.IntentHours:
+		return hoursForHint(rc, in.DayHint), true
+
+	case ai.IntentOpenNow:
+		/*
+		 * "abiertos ahora" solo si la pregunta es por ahora.
+		 *
+		 * Cuando el modelo acompaña open_now de un día distinto de hoy
+		 * —"mañana a las 4 todavía alcanzo?"— la pregunta ya no es por el
+		 * instante actual, y contestarla con el estado de ahora daría una
+		 * respuesta sobre el día equivocado. Sin un parser de horas fiable, lo
+		 * honesto es dar el horario publicado de ese día.
+		 */
+		if referencesOtherDay(in.DayHint) {
+			return hoursForHint(rc, in.DayHint), true
+		}
+		if answer, ok := timeAnswer(rc, []string{"ahora"}); ok {
+			return answer, true
+		}
+		return weeklyHours(rc.Hours), true
+
+	default:
+		return "", false
+	}
+}
+
+/*
+ * hoursForHint resuelve la pista temporal del modelo.
+ *
+ * El modelo solo identifica la palabra ("hoy", "sabado"); la fecha la calcula
+ * Go con la zona del negocio y su horario real. Una fecha que viniera del
+ * modelo no se usaría.
+ */
+func hoursForHint(rc ReplyContext, hint string) string {
+	tokens := tokenize(hint)
+	if len(tokens) == 0 {
 		return weeklyHours(rc.Hours)
 	}
 
+	if answer, ok := timeAnswer(rc, tokens); ok {
+		return answer
+	}
+	return weeklyHours(rc.Hours)
+}
+
+func bookingAnswer(biz business.Business) string {
+	if biz.BookingURL == "" {
+		return noBookingReply
+	}
+	return bookingHeader + "\n" + biz.BookingURL
+}
+
+func locationAnswer(biz business.Business) string {
+	if biz.MapsURL == "" {
+		return noMapsReply
+	}
+	return locationHeader + "\n" + biz.MapsURL
+}
+
+func catalogAnswer(services []business.Service) string {
+	if len(services) == 0 {
+		return noCatalogReply
+	}
+	return serviceList(catalogHeader, services)
+}
+
+/*
+ * servicesAnswer responde sobre catálogo, precios o un servicio concreto.
+ *
+ * ok=false cuando el texto no menciona ni palabras de catálogo ni un servicio
+ * reconocible: es lo que hace que el fast path se declare incapaz.
+ */
+func servicesAnswer(rc ReplyContext, tokens []string) (string, bool) {
 	asksCatalog := mentionsAny(tokens, catalogWords)
 	matches := matchServices(rc.Services, tokens)
 
-	// Ni palabras de catálogo ni un servicio reconocible: no es una pregunta
-	// que esta versión sepa contestar.
 	if !asksCatalog && len(matches) == 0 {
-		return defaultReply
+		return "", false
 	}
 	if len(rc.Services) == 0 {
-		return noCatalogReply
+		return noCatalogReply, true
 	}
 
 	switch {
 	case len(matches) == 1:
 		s := matches[0]
-		return fmt.Sprintf("%s cuesta %s y dura %s.", s.Name, FormatPrice(s.PriceCents), s.Duration)
+		return fmt.Sprintf("%s cuesta %s y dura %s.", s.Name, FormatPrice(s.PriceCents), s.Duration), true
 	case len(matches) > 1:
-		return serviceList(matchesHeader, matches)
+		return serviceList(matchesHeader, matches), true
 	default:
-		return serviceList(catalogHeader, rc.Services)
+		return serviceList(catalogHeader, rc.Services), true
 	}
 }
 
@@ -230,7 +357,7 @@ func mentionsAny(tokens []string, words map[string]bool) bool {
 func meaningful(tokens []string) []string {
 	out := make([]string, 0, len(tokens))
 	for _, t := range tokens {
-		if stopWords[t] || catalogWords[t] || bookingWords[t] || locationWords[t] || hoursWords[t] {
+		if ignoredForMatching(t) {
 			continue
 		}
 		out = append(out, t)
@@ -376,4 +503,42 @@ func FormatClock(minutes int) string {
 	}
 
 	return fmt.Sprintf("%d:%02d %s", hour, minute, suffix)
+}
+
+// ignoredForMatching junta todo lo que no sirve para identificar un servicio:
+// relleno y palabras de intención. Se declara en un solo sitio para que añadir
+// un vocabulario nuevo no obligue a acordarse de esta lista.
+func ignoredForMatching(token string) bool {
+	vocabularies := []map[string]bool{
+		stopWords, catalogWords, bookingWords, locationWords, hoursWords,
+		todayWords, tomorrowWords, openNowWords, clockWords,
+		openingWords, closingWords, weekdayTokens,
+	}
+
+	for _, v := range vocabularies {
+		if v[token] {
+			return true
+		}
+	}
+	return false
+}
+
+/*
+ * referencesOtherDay dice si la pista temporal apunta a un día que no es hoy.
+ *
+ * "hoy" y la pista vacía siguen siendo preguntas por el momento actual; mañana
+ * o un día con nombre, no. Es la comprobación mínima para no responder sobre
+ * el día equivocado, sin meter todavía un parser de horas.
+ */
+func referencesOtherDay(hint string) bool {
+	tokens := tokenize(hint)
+	if len(tokens) == 0 || mentionsAny(tokens, todayWords) {
+		return false
+	}
+	if mentionsAny(tokens, tomorrowWords) {
+		return true
+	}
+
+	_, named := parseWeekday(tokens)
+	return named
 }

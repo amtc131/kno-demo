@@ -7,8 +7,12 @@ raíz + servicios Go. Responde en español.
 
 - **Frontend** (raíz): React 18 · TypeScript strict · Vite 5 · Tailwind 3 · npm.
   Sin router ni state manager; datos locales y en memoria.
-- **Servicios** (`services/`): Go 1.23, **solo stdlib** (`net/http`, `log/slog`).
-  Cero dependencias externas: por eso no hay `go.sum` y CI compila sin descargar nada.
+- **Servicios** (`services/`): Go 1.23, stdlib primero (`net/http`, `log/slog`).
+  Las únicas dependencias externas son las imprescindibles y compartidas:
+  `jackc/pgx/v5` en `api`, `bot` e `image`; `golang.org/x/crypto` en `api`; y los
+  codecs de imagen en `image`. `packages/events` sigue siendo stdlib puro.
+  Cada módulo con dependencias tiene su `go.sum`; al añadir una, se usa la
+  versión que ya esté en el repo.
 
 **No agregar dependencias** —ni npm ni Go— sin pedirlo antes.
 
@@ -21,6 +25,7 @@ raíz + servicios Go. Responde en español.
 | Servicios Go | `cd services/<svc> && go vet ./... && go test ./...` |
 | Todo (como CI) | `make ci` |
 | Stack completo | `make up` / `make down` (Docker) |
+| Migraciones | `make migrate-up` · `make migrate-status` |
 
 El frontend no tiene tests ni linter. Los servicios Go sí tienen tests: úsalos.
 
@@ -33,7 +38,7 @@ src/                    Frontend (se queda en la raíz: es lo que despliega Verc
   routes/ components/ sections/ hooks/ lib/
 services/api|bot|image  Un módulo Go por servicio (main.go + internal/)
 packages/events         Contrato de eventos (Publisher); sin broker todavía
-infrastructure/postgres Esquema SQL
+infrastructure/postgres/migrations  Migraciones versionadas: la fuente de verdad del esquema
 ```
 
 Alias frontend: `@/` → `src/`. Módulos Go: `github.com/amtc131/kno-demo/...`.
@@ -65,6 +70,27 @@ Alias frontend: `@/` → `src/`. Módulos Go: `github.com/amtc131/kno-demo/...`.
 - En Go: `businessId` obligatorio en toda petición y evento; sin él se responde 400.
   `events.Publisher`, `ai.Provider` y `business.Repository` son las costuras donde
   entrarán Kafka, el modelo real y PostgreSQL. No las saltes.
+- **La IA interpreta, nunca responde.** `AI_ENABLED=false` por defecto. El matcher
+  determinístico (`whatsapp/reply.go`, `schedule.go`) es el camino rápido y la
+  única vía cuando la IA está apagada; el modelo solo entra cuando el matcher no
+  entiende, devuelve JSON validado contra un enum cerrado
+  (`ai.ParseInterpretation`, la frontera de confianza aunque el proveedor tenga
+  esquema estricto) y su intención se mapea a las **mismas** funciones
+  determinísticas. Ni un texto del modelo llega al cliente, y precios, horarios,
+  ubicación y enlace de reservas salen siempre de PostgreSQL.
+  El prompt no lleva catálogo, precios, horarios ni URLs. Proveedor real: Gemini
+  por `net/http` en `internal/ai`; `whatsapp` no lo conoce. `AI_MAX_REQUESTS_PER_MINUTE`
+  limita las llamadas reales; el fast path no consume cuota. Un 429/503 se
+  reintenta una vez dentro del mismo presupuesto (`AI_TIMEOUT`, 5 s) y el
+  reintento no gasta cuota extra.
+  Para probarlo sin WhatsApp: `go run ./cmd/ai-test "frase"`.
+- **El esquema se cambia con una migración nueva, nunca editando una existente.**
+  `infrastructure/postgres/migrations/` es la única fuente de verdad; ya no hay
+  `init.sql`. Se añade `00000N_nombre.up.sql`, se aplica con `make migrate-up` y
+  se comprueba con `make migrate-status`. Una migración ya aplicada en cualquier
+  entorno es inmutable: corregirla se hace con otra migración.
+  **Borrar el volumen no es un mecanismo de migración** (`make clean` destruye
+  datos: solo para empezar de cero a propósito).
 - **No mover el frontend a `apps/web`** sin cambiar antes el Root Directory en el
   dashboard de Vercel: no hay `vercel.json`, el deploy depende de esa configuración.
 

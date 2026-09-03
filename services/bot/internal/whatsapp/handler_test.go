@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amtc131/kno-demo/services/bot/internal/ai"
 	"github.com/amtc131/kno-demo/services/bot/internal/business"
 )
 
@@ -50,6 +51,7 @@ func testBusinesses() *business.MemoryRepository {
 				ID: testBusinessID, Slug: testBusinessID, Name: "Yin Barber",
 				BookingURL: "https://ejemplo.test/reservas",
 				MapsURL:    "https://ejemplo.test/mapa",
+				Timezone:   "America/Mexico_City",
 			},
 		},
 		map[string][]business.Service{
@@ -73,6 +75,18 @@ func newTestHandler(t *testing.T) (*http.ServeMux, *fakeClient) {
 
 func newTestHandlerWith(t *testing.T, businesses business.Repository) (*http.ServeMux, *fakeClient) {
 	t.Helper()
+	mux, client, _ := newTestHandlerAI(t, businesses, nil)
+	return mux, client
+}
+
+// newTestHandlerAI monta el handler con un intérprete concreto. Devuelve
+// también el intérprete para poder comprobar si llegó a llamarse.
+func newTestHandlerAI(
+	t *testing.T,
+	businesses business.Repository,
+	interpreter ai.Interpreter,
+) (*http.ServeMux, *fakeClient, ai.Interpreter) {
+	t.Helper()
 
 	client := &fakeClient{}
 	handler, err := NewHandler(
@@ -80,6 +94,7 @@ func newTestHandlerWith(t *testing.T, businesses business.Repository) (*http.Ser
 		client,
 		NewMemoryDeduplicator(DefaultDedupTTL),
 		businesses,
+		interpreter,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	if err != nil {
@@ -88,7 +103,7 @@ func newTestHandlerWith(t *testing.T, businesses business.Repository) (*http.Ser
 
 	mux := http.NewServeMux()
 	handler.Register(mux)
-	return mux, client
+	return mux, client, interpreter
 }
 
 // textPayload es un webhook real de Meta, recortado a lo que se usa.
@@ -157,7 +172,7 @@ func TestNewHandlerExigeSecretos(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := NewHandler(
 				Config{VerifyToken: tc.verify, AppSecret: tc.secret},
-				&fakeClient{}, dedup, testBusinesses(), logger,
+				&fakeClient{}, dedup, testBusinesses(), nil, logger,
 			)
 			if err == nil {
 				t.Fatal("se esperaba error: un webhook sin secretos no debe montarse")
@@ -481,6 +496,7 @@ func TestNewHandlerExigeRepositorioDeNegocios(t *testing.T) {
 		Config{VerifyToken: testVerifyToken, AppSecret: testAppSecret},
 		&fakeClient{},
 		NewMemoryDeduplicator(DefaultDedupTTL),
+		nil,
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
