@@ -26,8 +26,11 @@ Alias frontend: `@/` → `src/`. Módulos Go: `github.com/amtc131/kno-demo/...`.
 | Stack Docker | `make up` / `make down` |
 
 Fichas de referencia, para leer solo cuando toque: `.claude/rules/verificacion.md` (cómo
-leer los resultados) y `.claude/rules/entorno-local.md` (trampas de esta máquina: `make`
-puede no existir, Git Bash reescribe rutas, Docker puede estar parado).
+leer los resultados), `.claude/rules/entorno-local.md` (trampas de esta máquina: `make`
+puede no existir, Git Bash reescribe rutas, Docker puede estar parado) y
+`.claude/rules/git.md` (commits, versionado y tags; **nunca `push` sin pedirlo**).
+
+Para cerrar una versión: `/kno-release`.
 
 **No agregar dependencias** —ni npm ni Go— sin pedirlo antes.
 **No inventar datos del negocio** (precios, horarios, direcciones, duraciones): si no
