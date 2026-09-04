@@ -90,6 +90,10 @@ func (s *Service) fill(ctx context.Context, in Input, state State, text string) 
 	asked := state.Step
 	res := fillResult{Asked: asked}
 
+	// El reloj, situado en la zona del negocio, hace falta en varios puntos:
+	// para resolver el día y para saber si el mensaje trae uno.
+	now := s.localNow(in)
+
 	// --- servicio ---
 	if state.ServiceID == "" {
 		offered := s.serviceOptions(in, state)
@@ -105,10 +109,10 @@ func (s *Service) fill(ctx context.Context, in Input, state State, text string) 
 		case match.Ambiguous():
 			state.ServiceIDs = pickIDs(offered, match.Candidates)
 			res.Need, res.Candidates = StepService, match.Candidates
-			return carry(state, text, res), res, nil
+			return carry(state, text, res, now), res, nil
 		default:
 			res.Need = StepService
-			return carry(state, text, res), res, nil
+			return carry(state, text, res, now), res, nil
 		}
 	}
 
@@ -117,11 +121,11 @@ func (s *Service) fill(ctx context.Context, in Input, state State, text string) 
 		days := s.dayOptions(in, state)
 		if len(days) == 0 {
 			res.Need = StepDay
-			return carry(state, text, res), res, nil
+			return carry(state, text, res, now), res, nil
 		}
 
-		now := s.localNow(in)
-		match := resolveFrom(optionSources(sources, asked == StepDay), func(src string) resolution {
+		daySources := optionSources(sources, asked == StepDay)
+		match := resolveFrom(daySources, func(src string) resolution {
 			return resolveDay(dayText(src), days, now)
 		})
 
@@ -134,14 +138,20 @@ func (s *Service) fill(ctx context.Context, in Input, state State, text string) 
 		case match.Ambiguous():
 			state.Days = pickDays(days, match.Candidates)
 			res.Need, res.Candidates = StepDay, match.Candidates
-			return carry(state, text, res), res, nil
+			return carry(state, text, res, now), res, nil
 		default:
 			state.Days = days
 			res.Need = StepDay
-			// Puede que el día se entendiera perfectamente y el negocio no
-			// abra ese día: resolveDay no lo distingue, y aquí sí se puede.
-			res.ClosedDay = closedDayLabel(dayText(text), in.Hours, now)
-			return carry(state, text, res), res, nil
+			/*
+			 * Puede que el día se entendiera perfectamente y el negocio no
+			 * abra ese día: resolveDay no lo distingue, y aquí sí se puede.
+			 *
+			 * Se mira en las mismas fuentes que acaba de mirar el resolver, no
+			 * solo en el mensaje de ahora: el día pudo venir en el mensaje
+			 * anterior, que es justo lo que Pending conserva.
+			 */
+			res.ClosedDay = closedDayFrom(daySources, in.Hours, now)
+			return carry(state, text, res, now), res, nil
 		}
 	}
 
@@ -161,7 +171,7 @@ func (s *Service) fill(ctx context.Context, in Input, state State, text string) 
 			state.Days = nil
 			state.Slots = nil
 			res.Need, res.DayExhausted = StepDay, true
-			return carry(state, text, res), res, nil
+			return carry(state, text, res, now), res, nil
 		}
 
 		match := resolveFrom(optionSources(sources, asked == StepSlot), func(src string) resolution {
@@ -171,7 +181,7 @@ func (s *Service) fill(ctx context.Context, in Input, state State, text string) 
 		if !match.Ok {
 			state.Slots = slots
 			res.Need = StepSlot
-			return carry(state, text, res), res, nil
+			return carry(state, text, res, now), res, nil
 		}
 
 		state.SlotStart = slots[match.Index]
@@ -194,13 +204,55 @@ func (s *Service) fill(ctx context.Context, in Input, state State, text string) 
  * Una ambigüedad cuenta como aportar: "quiero corte el martes" no eligió
  * servicio, pero sí dijo el día, y ese dato tiene que sobrevivir a la
  * aclaración.
+ *
+ * Y cuenta también traer el dato de un campo **posterior** al que se está
+ * pidiendo. fill va en orden y se para en el primer hueco, así que un mensaje
+ * como "hoy tienes chance" muere en el paso del servicio sin que nadie llegue a
+ * mirar el "hoy": sin esto, el cliente tiene que repetir un dato que ya había
+ * dado. Lo que se conserva no es el mensaje entero por si acaso, sino solo el
+ * que trae algo que un resolver reconoce por su forma.
  */
-func carry(state State, text string, res fillResult) State {
-	informative := res.Filled > 0 || len(res.Candidates) > 0
-	if informative && res.Need != "" {
+func carry(state State, text string, res fillResult, now time.Time) State {
+	if res.Need == "" {
+		return state
+	}
+
+	/*
+	 * Un número suelto lo consumió el paso al que respondía y no significa nada
+	 * fuera de él: optionSources ya se lo niega a los demás campos. Guardarlo
+	 * dejaría que el "3" con el que se eligió el servicio eligiera también el
+	 * día un par de turnos después, si para entonces el cliente contesta algo
+	 * que no se entiende.
+	 */
+	if isBareOption(text) {
+		return state
+	}
+
+	if res.Filled > 0 || len(res.Candidates) > 0 || carriesLaterField(text, now) {
 		state.Pending = text
 	}
 	return state
+}
+
+/*
+ * carriesLaterField dice si el mensaje trae un día o una hora reconocibles.
+ *
+ * Es deliberadamente estrecho: solo lo que namedDay y parseClock aceptan por su
+ * forma —un día con nombre, una hora escrita como tal—. El resto del mensaje da
+ * igual, y si no hay ninguna de las dos cosas no se guarda nada: guardar por si
+ * acaso llenaría Pending de ruido que luego compite con lo que el cliente diga
+ * después.
+ *
+ * Un número suelto no llega hasta aquí —carry lo descarta antes— y tampoco lo
+ * aceptaría ninguno de los dos: para parseClock, un número sin marca horaria no
+ * es una hora.
+ */
+func carriesLaterField(text string, now time.Time) bool {
+	if _, _, ok := namedDay(dayText(text), now); ok {
+		return true
+	}
+	_, ok := parseClock(text)
+	return ok
 }
 
 // resolveFrom prueba las fuentes en orden y se queda con la primera que diga

@@ -493,6 +493,17 @@ func closedDayLabel(text string, week []business.DayHours, now time.Time) string
 	return ""
 }
 
+// closedDayFrom busca la explicación en varias fuentes, en orden. El día pudo
+// nombrarse en el mensaje anterior, que es lo que Pending conserva.
+func closedDayFrom(sources []string, week []business.DayHours, now time.Time) string {
+	for _, src := range sources {
+		if label := closedDayLabel(dayText(src), week, now); label != "" {
+			return label
+		}
+	}
+	return ""
+}
+
 // dayOn busca una fecha concreta entre los días ofrecidos. Compara el día
 // natural, no el instante.
 func dayOn(days []time.Time, target time.Time) resolution {
