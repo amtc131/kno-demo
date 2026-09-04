@@ -15,6 +15,24 @@ func (s *Service) onFields(ctx context.Context, in Input, state State, text stri
 	if err != nil {
 		return s.giveUpOnError(ctx, in, err)
 	}
+
+	/*
+	 * fill no pudo usar nada del mensaje. Antes de repetir la pregunta se mira
+	 * si lo que traía era una corrección de algo ya elegido: en mitad de la
+	 * lista de horas, "mejor el martes" habla del día, no de la hora, y
+	 * responder "no entendí la hora" sería no haber escuchado.
+	 *
+	 * Solo entra si toca un campo ya resuelto. Si hablara del que falta, fill
+	 * ya lo habría intentado con el mismo resolver y volver a pasarlo no
+	 * añadiría nada.
+	 */
+	if res.Filled == 0 && len(res.Candidates) == 0 && res.Need != "" {
+		intent := detectRepair(text, bookableServices(in.Services), s.localNow(in))
+		if intent.changes(state) {
+			return s.onRepair(ctx, in, state, intent)
+		}
+	}
+
 	state = filled
 
 	/*
@@ -48,8 +66,14 @@ func (s *Service) render(ctx context.Context, in Input, state State, res fillRes
 
 	// Servicio, día y hora resueltos.
 	note := ""
+	if res.Repaired {
+		note = "Perfecto, lo cambio."
+	}
 	if res.Approx {
-		note = "Lo más cercano que tengo es a las " + clock(state.SlotStart) + "."
+		if note != "" {
+			note += " "
+		}
+		note += "Lo más cercano que tengo es a las " + clock(state.SlotStart) + "."
 	}
 
 	if state.CustomerName != "" {
@@ -60,6 +84,20 @@ func (s *Service) render(ctx context.Context, in Input, state State, res fillRes
 	if err := s.store.Save(ctx, in.Business.ID, in.Phone, state); err != nil {
 		return "", false, err
 	}
+
+	/*
+	 * Todavía no hay confirmación donde enseñar lo elegido, y una corrección
+	 * que no se ve es una corrección que el cliente no puede revisar: se dice
+	 * aquí con qué quedó.
+	 */
+	if res.Repaired {
+		note = "Perfecto, lo cambio: " + serviceName(in.Services, state.ServiceID) +
+			", " + longDate(state.SlotStart) + " a las " + clock(state.SlotStart) + "."
+		if res.Approx {
+			note += " Es lo más cercano que tengo."
+		}
+	}
+
 	if note != "" {
 		note += " "
 	}
@@ -103,6 +141,19 @@ func (s *Service) askDayStep(ctx context.Context, in Input, state State, res fil
 		state.Step = StepDay
 		return s.retry(ctx, in, state,
 			"¿Cuál de estos días?\n\n"+numbered(labels)+"\n\nResponde con el número.")
+	}
+
+	/*
+	 * El día se entendió, pero ese día no se abre. Se dice con sus palabras y
+	 * se enseñan los días que sí, que es información que ya se tiene: repetir
+	 * "no entendí" sería mentir y dejar al cliente probando a ciegas.
+	 */
+	if res.ClosedDay != "" {
+		reply, ok := s.askDay(ctx, in, state, "No abrimos "+res.ClosedDay+". Estos días sí:")
+		if !ok {
+			return s.giveUp(ctx, in)
+		}
+		return reply, true, nil
 	}
 
 	if res.Filled == 0 && !res.DayExhausted && res.Asked == StepDay {

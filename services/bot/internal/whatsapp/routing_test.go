@@ -242,6 +242,81 @@ func TestRoutingConversacionActivaGanaAlMatcher(t *testing.T) {
 	}
 }
 
+/*
+ * Una corrección en mitad de la reserva llega antes que el matcher.
+ *
+ * "mejor a las 11" tiene una hora dentro, y fuera de una conversación el
+ * matcher la leería como una pregunta de horario. Dentro, es la hora de la
+ * cita, y la conversación tiene que verla primero.
+ */
+func TestRoutingCorreccionDuranteLaReserva(t *testing.T) {
+	correcciones := []struct {
+		texto  string
+		espera string
+	}{
+		{texto: "mejor a las 11", espera: "11:00"},
+		{texto: "mejor barba y corte", espera: "Barba y corte"},
+		{texto: "mejor mañana a las 11", espera: "11:00"},
+		{texto: "cambiar la hora", espera: ""},
+	}
+
+	for i, c := range correcciones {
+		t.Run(c.texto, func(t *testing.T) {
+			mux, client, booker := newBookingHandler(t, routingBusinesses(), true)
+
+			post(mux, textPayload("wamid.routing.rep."+itoa(i)+".1",
+				"quiero corte moderno mañana a las 10"), "auto")
+			if reply := lastReply(t, client); !strings.Contains(reply, "Confirmo tu cita") {
+				t.Fatalf("debería llegar a la confirmación: %q", reply)
+			}
+
+			post(mux, textPayload("wamid.routing.rep."+itoa(i)+".2", c.texto), "auto")
+
+			reply := lastReply(t, client)
+			if esHorario(reply) {
+				t.Fatalf("dentro de una reserva esto no es una pregunta de horario: %q", reply)
+			}
+			if strings.Contains(reply, "https://ejemplo.test/reservas") {
+				t.Fatalf("no debería caer al enlace externo: %q", reply)
+			}
+			if c.espera != "" && !strings.Contains(reply, c.espera) {
+				t.Fatalf("debería recoger la corrección (%q): %q", c.espera, reply)
+			}
+			if len(booker.created) != 0 {
+				t.Fatalf("una corrección no crea la cita: se crearon %d", len(booker.created))
+			}
+		})
+	}
+}
+
+/*
+ * El límite de V1.3, escrito como test para que se vea.
+ *
+ * Con la cita ya creada la conversación se cerró, y "quiero cambiar la hora"
+ * vuelve a ser un mensaje suelto. Lo único que se exige aquí es que **no finja**
+ * que puede mover la cita que ya existe: cambiarla o cancelarla es Appointment
+ * Management V2, y hasta entonces esto no promete lo que no puede cumplir.
+ */
+func TestRoutingCambiarCitaYaCreadaNoPrometeNada(t *testing.T) {
+	mux, client, booker := newBookingHandler(t, routingBusinesses(), true)
+
+	post(mux, textPayload("wamid.routing.v2.1", "quiero corte moderno mañana a las 10"), "auto")
+	post(mux, textPayload("wamid.routing.v2.2", "sí"), "auto")
+	if len(booker.created) != 1 {
+		t.Fatalf("debería haberse creado la cita, se crearon %d", len(booker.created))
+	}
+
+	post(mux, textPayload("wamid.routing.v2.3", "quiero cambiar la hora de mi cita"), "auto")
+
+	reply := lastReply(t, client)
+	if strings.Contains(reply, "Confirmo tu cita") || strings.Contains(reply, "lo cambio") {
+		t.Fatalf("no puede dar a entender que movió una cita ya creada: %q", reply)
+	}
+	if len(booker.created) != 1 {
+		t.Fatalf("no puede tocar la cita ya creada: hay %d", len(booker.created))
+	}
+}
+
 // itoa evita importar strconv solo para numerar los wamid de prueba.
 func itoa(n int) string {
 	return string(rune('a' + n))

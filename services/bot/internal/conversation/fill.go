@@ -49,6 +49,19 @@ type fillResult struct {
 	DayExhausted bool
 
 	/*
+	 * ClosedDay es cómo llamó el cliente a un día que se entendió pero que el
+	 * negocio no abre ("el sábado", "pasado mañana").
+	 *
+	 * Separa "no te entendí" de "te entendí y ese día no abrimos", que hasta
+	 * ahora se contestaban igual.
+	 */
+	ClosedDay string
+
+	// Repaired: este mensaje corrigió una reserva ya encarrilada. Cambia el
+	// tono de la respuesta, no lo que se valida.
+	Repaired bool
+
+	/*
 	 * Asked es el paso en el que estaba la conversación.
 	 *
 	 * Distingue "te pregunté y no te entendí" de "todavía no te había
@@ -125,6 +138,9 @@ func (s *Service) fill(ctx context.Context, in Input, state State, text string) 
 		default:
 			state.Days = days
 			res.Need = StepDay
+			// Puede que el día se entendiera perfectamente y el negocio no
+			// abra ese día: resolveDay no lo distingue, y aquí sí se puede.
+			res.ClosedDay = closedDayLabel(dayText(text), in.Hours, now)
 			return carry(state, text, res), res, nil
 		}
 	}

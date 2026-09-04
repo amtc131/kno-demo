@@ -266,6 +266,15 @@ func (s *Service) Handle(ctx context.Context, in Input) (Outcome, error) {
 // --- pasos -----------------------------------------------------------------
 
 func (s *Service) onName(ctx context.Context, in Input, state State, text string) (string, bool, error) {
+	/*
+	 * Aquí cualquier cosa se tomaría por un nombre, así que una corrección se
+	 * mira antes: sin esto, "mejor el martes" acabaría siendo el nombre de la
+	 * persona y la cita se crearía a nombre de un día de la semana.
+	 */
+	if intent := detectRepair(text, bookableServices(in.Services), s.localNow(in)); intent.any() {
+		return s.onRepair(ctx, in, state, intent)
+	}
+
 	name := strings.TrimSpace(text)
 	if name == "" || len([]rune(name)) > 80 {
 		return s.retry(ctx, in, state, "Dime un nombre para la cita, por favor.")
@@ -276,19 +285,43 @@ func (s *Service) onName(ctx context.Context, in Input, state State, text string
 	return s.askConfirm(ctx, in, state, "")
 }
 
+/*
+ * onConfirm atiende el último paso, donde estar esperando un sí no significa
+ * que lo elegido sea inamovible.
+ *
+ * El orden importa y es este:
+ *
+ *  1. el no explícito, que cancela;
+ *  2. el sí explícito, que es la única puerta a CreateAppointment;
+ *  3. una corrección de servicio, día u hora, que rehace la reserva y vuelve a
+ *     pedir confirmación;
+ *  4. lo que no sea nada de eso: se repite la pregunta.
+ *
+ * Sí y no se comparan contra la frase entera y ya normalizada, así que una
+ * corrección no puede colarse por una palabra suelta: "sale, mejor el martes"
+ * no es "sale". Y como la corrección se mira después, "mejor no" sigue siendo
+ * cancelar y no un cambio de día.
+ */
 func (s *Service) onConfirm(ctx context.Context, in Input, state State, text string) (string, bool, *booking.Appointment, error) {
-	switch {
-	case isYes(text):
-		return s.create(ctx, in, state)
-	case isNo(text):
+	if isNo(text) {
 		if err := s.store.Clear(ctx, in.Business.ID, in.Phone); err != nil {
 			return "", false, nil, err
 		}
 		return "Sin problema, no agendé nada. Aquí estoy cuando quieras 👋", true, nil, nil
-	default:
-		reply, handled, err := s.retry(ctx, in, state, "Responde *sí* para confirmar o *no* para cancelar.")
+	}
+
+	if isYes(text) {
+		return s.create(ctx, in, state)
+	}
+
+	if intent := detectRepair(text, bookableServices(in.Services), s.localNow(in)); intent.any() {
+		reply, handled, err := s.onRepair(ctx, in, state, intent)
 		return reply, handled, nil, err
 	}
+
+	reply, handled, err := s.retry(ctx, in, state,
+		"Responde *sí* para confirmar o *no* para cancelar. Si prefieres otra cosa, dime el servicio, el día o la hora.")
+	return reply, handled, nil, err
 }
 
 /*

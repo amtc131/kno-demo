@@ -433,6 +433,66 @@ func resolveDay(text string, days []time.Time, now time.Time) resolution {
 	}
 }
 
+/*
+ * namedDay saca la fecha que nombra el mensaje, sin mirar si el negocio abre.
+ *
+ * resolveDay solo puede devolver días **ofrecidos**, y eso es lo que impide
+ * proponer una cita imposible; el precio es que un día cerrado sale de ahí como
+ * "no entendí", que no es verdad. Esta función separa las dos preguntas: qué
+ * día quiso decir el cliente, y si ese día sirve.
+ *
+ * Devuelve también cómo nombrarlo, para poder decírselo con sus palabras.
+ */
+func namedDay(text string, now time.Time) (time.Time, string, bool) {
+	normalized := normalize(text)
+
+	switch {
+	case strings.Contains(normalized, "pasado manana"):
+		return startOfDay(now.AddDate(0, 0, 2)), "pasado mañana", true
+	case strings.Contains(normalized, "manana"):
+		return startOfDay(now.AddDate(0, 0, 1)), "mañana", true
+	case strings.Contains(normalized, "hoy"):
+		return startOfDay(now), "hoy", true
+	}
+
+	for _, w := range tokens(text) {
+		weekday, ok := weekdayByName[w]
+		if !ok {
+			continue
+		}
+		// La fecha exacta da igual para saber si se abre ese día: lo que manda
+		// es el día de la semana. Se devuelve la próxima que caiga.
+		offset := (int(weekday) - int(now.Weekday()) + 7) % 7
+		return startOfDay(now.AddDate(0, 0, offset)), "el " + weekdayNames[int(weekday)], true
+	}
+
+	return time.Time{}, "", false
+}
+
+func startOfDay(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+}
+
+/*
+ * closedDayLabel dice cómo llamar al día que pidió el cliente cuando el negocio
+ * no abre ese día. Vacío si no nombró ninguno, o si sí abre.
+ *
+ * Es lo que permite contestar "no abrimos el sábado" en vez de "no entendí qué
+ * día", que es lo que se respondía a un día perfectamente entendido.
+ */
+func closedDayLabel(text string, week []business.DayHours, now time.Time) string {
+	day, label, ok := namedDay(text, now)
+	if !ok {
+		return ""
+	}
+
+	hours, found := dayHours(week, day.Weekday())
+	if !found || hours.Closed {
+		return label
+	}
+	return ""
+}
+
 // dayOn busca una fecha concreta entre los días ofrecidos. Compara el día
 // natural, no el instante.
 func dayOn(days []time.Time, target time.Time) resolution {
