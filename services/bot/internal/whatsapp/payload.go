@@ -43,6 +43,7 @@ type change struct {
 
 type changeValue struct {
 	Metadata *metadata `json:"metadata"`
+	Contacts []contact `json:"contacts"`
 	Messages []message `json:"messages"`
 	// Statuses existe solo para documentar que se recibe y se ignora.
 	Statuses []json.RawMessage `json:"statuses"`
@@ -50,6 +51,20 @@ type changeValue struct {
 
 type metadata struct {
 	PhoneNumberID string `json:"phone_number_id"`
+}
+
+/*
+ * contact trae el nombre con el que el cliente tiene configurado su WhatsApp.
+ *
+ * Es dato del propio cliente, no una suposición: sirve para no preguntarle
+ * cómo se llama cuando ya lo ha dicho. Meta puede no mandarlo, y entonces se
+ * pregunta.
+ */
+type contact struct {
+	WaID    string `json:"wa_id"`
+	Profile *struct {
+		Name string `json:"name"`
+	} `json:"profile"`
 }
 
 type message struct {
@@ -75,6 +90,9 @@ type TextMessage struct {
 	PhoneNumberID string
 	Timestamp     time.Time
 	Text          string
+	// ProfileName es el nombre del perfil de WhatsApp de quien escribe. Vacío
+	// si Meta no lo manda.
+	ProfileName string
 }
 
 /*
@@ -102,6 +120,14 @@ func ParseTextMessages(raw []byte) ([]TextMessage, error) {
 				phoneNumberID = c.Value.Metadata.PhoneNumberID
 			}
 
+			// El nombre del perfil viene en contacts, indexado por wa_id.
+			names := make(map[string]string, len(c.Value.Contacts))
+			for _, ct := range c.Value.Contacts {
+				if ct.Profile != nil {
+					names[ct.WaID] = strings.TrimSpace(ct.Profile.Name)
+				}
+			}
+
 			for _, m := range c.Value.Messages {
 				// Solo texto. El resto de tipos se ignora en silencio.
 				if m.Type != "text" || m.Text == nil {
@@ -118,6 +144,7 @@ func ParseTextMessages(raw []byte) ([]TextMessage, error) {
 					PhoneNumberID: phoneNumberID,
 					Timestamp:     parseTimestamp(m.Timestamp),
 					Text:          body,
+					ProfileName:   names[m.From],
 				})
 			}
 		}

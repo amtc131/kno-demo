@@ -86,7 +86,7 @@ type ReplyContext struct {
  * servicios, los muestra todos y deja elegir al cliente.
  */
 func Reply(rc ReplyContext) string {
-	if answer, ok := fastReply(rc); ok {
+	if answer, _, ok := fastReply(rc); ok {
 		return answer
 	}
 	return defaultReply
@@ -99,32 +99,43 @@ func Reply(rc ReplyContext) string {
  * Devuelve ok=false solo cuando no reconoce nada. Ese "no lo reconozco" es la
  * única puerta por la que se llama al modelo: todo lo que aquí se entiende se
  * responde sin salir del proceso.
+ *
+ * Devuelve también con qué intención resolvió, para que quien llama pueda hacer
+ * algo distinto con alguna de ellas sin volver a analizar el texto. Hoy solo la
+ * usa el handler, y solo para booking. Es aproximada donde el matcher no
+ * distingue —una pregunta de horario y una de "abren hoy" caen las dos en
+ * IntentHours—; la respuesta, que es lo que ve el cliente, sí es exacta.
  */
-func fastReply(rc ReplyContext) (string, bool) {
+func fastReply(rc ReplyContext) (string, ai.Intent, bool) {
+	// ping es una comprobación del circuito, no una intención del cliente.
 	if strings.EqualFold(strings.TrimSpace(rc.Text), "ping") {
-		return pongReply, true
+		return pongReply, ai.IntentUnknown, true
 	}
 
 	tokens := tokenize(rc.Text)
 
 	switch {
 	case mentionsAny(tokens, bookingWords):
-		return bookingAnswer(rc.Business), true
+		return bookingAnswer(rc.Business), ai.IntentBooking, true
 	case mentionsAny(tokens, locationWords):
-		return locationAnswer(rc.Business), true
+		return locationAnswer(rc.Business), ai.IntentLocation, true
 	}
 
 	// Antes que el horario general: "a qué hora cierran hoy" lleva palabras de
 	// ambas intenciones y la del día concreto es la que respondió el cliente.
 	if answer, ok := timeAnswer(rc, tokens); ok {
-		return answer, true
+		return answer, ai.IntentHours, true
 	}
 
 	if mentionsAny(tokens, hoursWords) {
-		return weeklyHours(rc.Hours), true
+		return weeklyHours(rc.Hours), ai.IntentHours, true
 	}
 
-	return servicesAnswer(rc, tokens)
+	answer, ok := servicesAnswer(rc, tokens)
+	if !ok {
+		return "", ai.IntentUnknown, false
+	}
+	return answer, ai.IntentServices, true
 }
 
 /*

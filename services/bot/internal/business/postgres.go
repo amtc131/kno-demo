@@ -62,6 +62,33 @@ func (r *PostgresRepository) ByPhoneNumberID(ctx context.Context, phoneNumberID 
 	return b, nil
 }
 
+/*
+ * ByID resuelve el negocio por su identificador.
+ *
+ * Mismo filtro `active` que ByPhoneNumberID: un negocio dado de baja no
+ * responde ni por un camino ni por el otro.
+ */
+func (r *PostgresRepository) ByID(ctx context.Context, businessID string) (Business, error) {
+	if businessID == "" {
+		return Business{}, ErrEmptyBusinessID
+	}
+
+	const query = `SELECT ` + businessColumns + ` FROM businesses
+		WHERE id = $1 AND active`
+
+	var b Business
+	err := r.pool.QueryRow(ctx, query, businessID).
+		Scan(&b.ID, &b.Slug, &b.Name, &b.BookingURL, &b.MapsURL, &b.Timezone)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Business{}, ErrNotFound
+	}
+	if err != nil {
+		return Business{}, fmt.Errorf("business: consulta por id fallida: %w", err)
+	}
+
+	return b, nil
+}
+
 // ServicesByBusinessID lee el catálogo de un negocio. El business_id es
 // obligatorio: sin él la consulta devolvería el catálogo de todos.
 func (r *PostgresRepository) ServicesByBusinessID(ctx context.Context, businessID string) ([]Service, error) {
@@ -69,7 +96,10 @@ func (r *PostgresRepository) ServicesByBusinessID(ctx context.Context, businessI
 		return nil, ErrEmptyBusinessID
 	}
 
-	const query = `SELECT id, name, price_cents, duration FROM services
+	// COALESCE a 0 porque duration_minutes es nullable: el cero es la señal de
+	// "sin duración configurada", que booking traduce a negarse a calcular.
+	const query = `SELECT id, name, price_cents, duration,
+		COALESCE(duration_minutes, 0) FROM services
 		WHERE business_id = $1 ORDER BY price_cents, name`
 
 	rows, err := r.pool.Query(ctx, query, businessID)
@@ -81,7 +111,7 @@ func (r *PostgresRepository) ServicesByBusinessID(ctx context.Context, businessI
 	var list []Service
 	for rows.Next() {
 		var s Service
-		if err := rows.Scan(&s.ID, &s.Name, &s.PriceCents, &s.Duration); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.PriceCents, &s.Duration, &s.DurationMinutes); err != nil {
 			return nil, fmt.Errorf("business: servicio ilegible: %w", err)
 		}
 		list = append(list, s)

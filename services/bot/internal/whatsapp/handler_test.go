@@ -94,6 +94,7 @@ func newTestHandlerAI(
 		client,
 		NewMemoryDeduplicator(DefaultDedupTTL),
 		businesses,
+		nil,
 		interpreter,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
@@ -172,7 +173,7 @@ func TestNewHandlerExigeSecretos(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := NewHandler(
 				Config{VerifyToken: tc.verify, AppSecret: tc.secret},
-				&fakeClient{}, dedup, testBusinesses(), nil, logger,
+				&fakeClient{}, dedup, testBusinesses(), nil, nil, logger,
 			)
 			if err == nil {
 				t.Fatal("se esperaba error: un webhook sin secretos no debe montarse")
@@ -496,6 +497,7 @@ func TestNewHandlerExigeRepositorioDeNegocios(t *testing.T) {
 		Config{VerifyToken: testVerifyToken, AppSecret: testAppSecret},
 		&fakeClient{},
 		NewMemoryDeduplicator(DefaultDedupTTL),
+		nil,
 		nil,
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),

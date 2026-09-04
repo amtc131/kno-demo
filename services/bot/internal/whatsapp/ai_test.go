@@ -61,6 +61,7 @@ func newAIHandler(t *testing.T, interpreter ai.Interpreter, timeout time.Duratio
 		client,
 		NewMemoryDeduplicator(DefaultDedupTTL),
 		testBusinesses(),
+		nil,
 		interpreter,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
@@ -822,6 +823,7 @@ func TestPanicoEnUnMensajeNoTumbaElWebhook(t *testing.T) {
 		panicClient{},
 		NewMemoryDeduplicator(DefaultDedupTTL),
 		testBusinesses(),
+		nil,
 		nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)

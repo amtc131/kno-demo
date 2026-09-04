@@ -22,7 +22,13 @@
       "Bash(cat *)",
       "Bash(head *)",
       "Bash(tail *)",
-      "Bash(wc *)"
+      "Bash(wc *)",
+      "Bash(npm test)",
+      "Bash(docker compose up --build -d)",
+      "Bash(docker compose down)",
+      "Bash(docker compose run --rm migrate *)",
+      "Bash(docker compose exec -T postgres psql -U kno -d kno *)",
+      "Bash(TEST_DATABASE_URL=* go test *)"
     ]
   }
 }

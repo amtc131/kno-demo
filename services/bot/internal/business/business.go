@@ -48,6 +48,12 @@ type Service struct {
 	Name       string
 	PriceCents int
 	Duration   string
+
+	// DurationMinutes es la misma duración en minutos, que es lo que necesita
+	// el motor de citas: "30 min" sirve para contestar, no para calcular.
+	// Cero mientras la columna duration_minutes esté vacía; en ese caso booking
+	// se niega a calcular disponibilidad en vez de suponer una duración.
+	DurationMinutes int
 }
 
 /*
@@ -70,6 +76,9 @@ type DayHours struct {
 // sirve para tests; la de PostgreSQL entra detrás de esta misma interfaz.
 type Repository interface {
 	ByPhoneNumberID(ctx context.Context, phoneNumberID string) (Business, error)
+	// ByID resuelve el negocio por su identificador. Lo necesita todo lo que
+	// arranca de un businessId ya conocido en vez de un phone_number_id.
+	ByID(ctx context.Context, businessID string) (Business, error)
 	ServicesByBusinessID(ctx context.Context, businessID string) ([]Service, error)
 	HoursByBusinessID(ctx context.Context, businessID string) ([]DayHours, error)
 }
@@ -77,6 +86,7 @@ type Repository interface {
 // MemoryRepository indexa los negocios por el phone_number_id que los recibe.
 type MemoryRepository struct {
 	byPhoneNumberID map[string]Business
+	byID            map[string]Business
 	services        map[string][]Service
 	hours           map[string][]DayHours
 }
@@ -89,11 +99,15 @@ func NewMemoryRepository(
 ) *MemoryRepository {
 	repo := &MemoryRepository{
 		byPhoneNumberID: make(map[string]Business, len(byPhoneNumberID)),
+		byID:            make(map[string]Business, len(byPhoneNumberID)),
 		services:        make(map[string][]Service, len(services)),
 		hours:           make(map[string][]DayHours, len(hours)),
 	}
 	for phoneNumberID, b := range byPhoneNumberID {
 		repo.byPhoneNumberID[phoneNumberID] = b
+		// El índice por id se deriva de los mismos negocios: no hay una segunda
+		// fuente que pueda desincronizarse.
+		repo.byID[b.ID] = b
 	}
 	for businessID, list := range services {
 		repo.services[businessID] = append([]Service(nil), list...)
@@ -112,6 +126,18 @@ func (r *MemoryRepository) ByPhoneNumberID(_ context.Context, phoneNumberID stri
 	}
 
 	b, ok := r.byPhoneNumberID[phoneNumberID]
+	if !ok {
+		return Business{}, ErrNotFound
+	}
+	return b, nil
+}
+
+func (r *MemoryRepository) ByID(_ context.Context, businessID string) (Business, error) {
+	if businessID == "" {
+		return Business{}, ErrEmptyBusinessID
+	}
+
+	b, ok := r.byID[businessID]
 	if !ok {
 		return Business{}, ErrNotFound
 	}

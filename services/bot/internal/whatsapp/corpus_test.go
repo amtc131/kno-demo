@@ -75,7 +75,7 @@ func TestCorpusPilotoMatcher(t *testing.T) {
 		t.Run(tc.texto, func(t *testing.T) {
 			rc := corpusContext(t, tc.texto)
 
-			answer, ok := fastReply(rc)
+			answer, _, ok := fastReply(rc)
 			if !ok {
 				t.Fatalf("el matcher debía resolver %q sin IA", tc.texto)
 			}
@@ -125,7 +125,7 @@ func TestCorpusPilotoIA(t *testing.T) {
 			rc := corpusContext(t, tc.texto)
 
 			// El matcher no lo entiende: por eso interviene el modelo.
-			if _, ok := fastReply(rc); ok {
+			if _, _, ok := fastReply(rc); ok {
 				t.Fatalf("el matcher no debería resolver %q", tc.texto)
 			}
 

@@ -46,6 +46,17 @@ type Config struct {
  */
 type WhatsAppConfig struct {
 	Enabled bool
+
+	/*
+	 * BookingConversation activa la reserva dentro de WhatsApp. Apagada —que
+	 * es lo de por defecto—, la intención de reservar sigue contestando el
+	 * enlace externo del negocio, exactamente como antes.
+	 *
+	 * BookingConversationTTL es cuánto vive una conversación a medias antes de
+	 * empezar de cero.
+	 */
+	BookingConversation    bool
+	BookingConversationTTL time.Duration
 	// VerifyToken es el secreto compartido del alta del webhook (GET).
 	VerifyToken string
 	// AccessToken autentica las llamadas a Graph API.
@@ -129,13 +140,24 @@ func loadWhatsApp() (WhatsAppConfig, error) {
 			"WHATSAPP_HTTP_TIMEOUT debe ser mayor que cero, es %s", httpTimeout)
 	}
 
+	conversationTTL, err := time.ParseDuration(env("CONVERSATION_TTL", "15m"))
+	if err != nil {
+		return WhatsAppConfig{}, fmt.Errorf("CONVERSATION_TTL inválido: %w", err)
+	}
+	if conversationTTL <= 0 {
+		return WhatsAppConfig{}, fmt.Errorf(
+			"CONVERSATION_TTL debe ser mayor que cero, es %s", conversationTTL)
+	}
+
 	cfg := WhatsAppConfig{
-		Enabled:         enabled,
-		VerifyToken:     os.Getenv("WHATSAPP_VERIFY_TOKEN"),
-		AccessToken:     os.Getenv("WHATSAPP_ACCESS_TOKEN"),
-		AppSecret:       os.Getenv("META_APP_SECRET"),
-		GraphAPIVersion: env("WHATSAPP_GRAPH_API_VERSION", "v21.0"),
-		HTTPTimeout:     httpTimeout,
+		Enabled:                enabled,
+		BookingConversation:    env("BOOKING_CONVERSATION_ENABLED", "false") == "true",
+		BookingConversationTTL: conversationTTL,
+		VerifyToken:            os.Getenv("WHATSAPP_VERIFY_TOKEN"),
+		AccessToken:            os.Getenv("WHATSAPP_ACCESS_TOKEN"),
+		AppSecret:              os.Getenv("META_APP_SECRET"),
+		GraphAPIVersion:        env("WHATSAPP_GRAPH_API_VERSION", "v21.0"),
+		HTTPTimeout:            httpTimeout,
 	}
 
 	// Activado sin secretos sería un webhook abierto: mejor no arrancar.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/amtc131/kno-demo/services/bot/internal/ai"
 	"github.com/amtc131/kno-demo/services/bot/internal/business"
+	"github.com/amtc131/kno-demo/services/bot/internal/conversation"
 	"github.com/amtc131/kno-demo/services/bot/internal/httpx"
 )
 
@@ -44,6 +45,13 @@ type Handler struct {
 	client      Client
 	dedup       MessageDeduplicator
 	businesses  business.Repository
+
+	/*
+	 * Opcional: con nil, la intención de reservar sigue contestando el enlace
+	 * externo, exactamente como antes. Es el interruptor de
+	 * BOOKING_CONVERSATION_ENABLED.
+	 */
+	conversations *conversation.Service
 
 	// Opcionales: sin intérprete el bot funciona exactamente como sin IA.
 	interpreter     ai.Interpreter
@@ -80,6 +88,7 @@ func NewHandler(
 	client Client,
 	dedup MessageDeduplicator,
 	businesses business.Repository,
+	conversations *conversation.Service,
 	interpreter ai.Interpreter,
 	logger *slog.Logger,
 ) (*Handler, error) {
@@ -108,6 +117,7 @@ func NewHandler(
 		client:          client,
 		dedup:           dedup,
 		businesses:      businesses,
+		conversations:   conversations,
 		interpreter:     interpreter,
 		aiTimeout:       cfg.AITimeout,
 		aiMinConfidence: cfg.AIMinConfidence,
@@ -330,7 +340,7 @@ func (h *Handler) handleMessage(r *http.Request, msg TextMessage) {
 		Text:     msg.Text,
 	}
 
-	answer := h.answerFor(ctx, rc, log)
+	answer := h.answerFor(ctx, rc, msg, log)
 
 	if err := h.client.SendText(ctx, msg.PhoneNumberID, NormalizeRecipient(msg.From), answer); err != nil {
 		log.Error("no se pudo responder por WhatsApp",
@@ -352,8 +362,22 @@ func (h *Handler) handleMessage(r *http.Request, msg TextMessage) {
  * mensaje acaba en la misma respuesta que daría el bot sin ella. Nunca se
  * propaga un fallo del modelo al cliente ni a Meta.
  */
-func (h *Handler) answerFor(ctx context.Context, rc ReplyContext, log *slog.Logger) string {
-	if answer, ok := fastReply(rc); ok {
+func (h *Handler) answerFor(ctx context.Context, rc ReplyContext, msg TextMessage, log *slog.Logger) string {
+	/*
+	 * Una conversación de reserva en curso se atiende antes que nada: un "2"
+	 * no significa nada para el matcher, y dejarlo pasar rompería el flujo.
+	 */
+	if answer, ok := h.continueBooking(ctx, rc, msg, log); ok {
+		return answer
+	}
+
+	answer, intent, ok := fastReply(rc)
+	if ok {
+		if intent == ai.IntentBooking {
+			if started, ok := h.startBooking(ctx, rc, msg, log, answer); ok {
+				return started
+			}
+		}
 		log.Info("respuesta resuelta", slog.Bool("ai_used", false), slog.String("path", "matcher"))
 		return answer
 	}
@@ -407,7 +431,13 @@ func (h *Handler) answerFor(ctx context.Context, rc ReplyContext, log *slog.Logg
 		return defaultReply
 	}
 
-	answer, ok := ReplyFor(rc, interpretation)
+	// answer y ok ya existen del camino del matcher, más arriba.
+	answer, ok = ReplyFor(rc, interpretation)
+	if ok && interpretation.Intent == ai.IntentBooking {
+		if started, ok := h.startBooking(ctx, rc, msg, log, answer); ok {
+			return started
+		}
+	}
 	if !ok {
 		log.Info("respuesta resuelta",
 			slog.Bool("ai_used", false),
@@ -418,6 +448,116 @@ func (h *Handler) answerFor(ctx context.Context, rc ReplyContext, log *slog.Logg
 
 	log.Info("respuesta resuelta", slog.Bool("ai_used", true), slog.String("path", "ia"))
 	return answer
+}
+
+/*
+ * continueBooking atiende un mensaje que forma parte de una reserva en curso.
+ *
+ * ok=false significa que no había conversación abierta —o que la función está
+ * desactivada—, y el mensaje sigue su camino normal.
+ */
+func (h *Handler) continueBooking(ctx context.Context, rc ReplyContext, msg TextMessage, log *slog.Logger) (string, bool) {
+	if h.conversations == nil {
+		return "", false
+	}
+
+	out, err := h.conversations.Handle(ctx, h.bookingInput(rc, msg))
+	if err != nil {
+		/*
+		 * El fallo se registra, pero el cliente ya recibe el camino de siempre:
+		 * la conversación devuelve el enlace externo junto con el error. Un
+		 * problema del motor de citas no deja a nadie sin respuesta.
+		 */
+		log.Error("la conversación de reserva falló: se responde sin ella",
+			slog.String("error", err.Error()))
+	}
+	if !out.Handled {
+		return "", false
+	}
+
+	h.logBooking(log, out, "booking_conversation")
+	return out.Reply, true
+}
+
+/*
+ * startBooking abre la conversación de reserva.
+ *
+ * fallback es lo que se contestaría sin ella —hoy, el enlace externo—, y es
+ * también lo que se devuelve si al negocio le falta algo para poder reservar:
+ * zona horaria, horario publicado o algún servicio con duración. Esa es la
+ * regla de toda la integración: si el dato no está, se cae al camino que ya
+ * funciona en vez de improvisar.
+ */
+func (h *Handler) startBooking(ctx context.Context, rc ReplyContext, msg TextMessage, log *slog.Logger, fallback string) (string, bool) {
+	if h.conversations == nil {
+		return "", false
+	}
+
+	in := h.bookingInput(rc, msg)
+	in.Fallback = fallback
+
+	out, started := h.conversations.Start(ctx, in)
+	if !started {
+		log.Info("reserva por WhatsApp no disponible para este negocio: se responde con el enlace")
+		return "", false
+	}
+
+	h.logBooking(log, out, "booking_conversation_start")
+	return out.Reply, true
+}
+
+/*
+ * logBooking deja la traza operativa de la reserva.
+ *
+ * Sin datos personales: ni el texto del cliente, ni su nombre, ni su teléfono.
+ * Lo que se registra es dónde va la conversación, porque para un piloto el dato
+ * que importa es en qué paso abandona la gente.
+ */
+func (h *Handler) logBooking(log *slog.Logger, out conversation.Outcome, path string) {
+	if out.GaveUp {
+		path = "booking_conversation_giveup"
+	}
+
+	entry := log.With(
+		slog.Bool("ai_used", false),
+		slog.String("path", path),
+	)
+	if out.Step != "" {
+		entry = entry.With(slog.String("step", string(out.Step)))
+	}
+	// next vacío significa que la conversación terminó en este mensaje.
+	entry = entry.With(slog.String("next", string(out.Next)))
+
+	entry.Info("respuesta resuelta")
+
+	/*
+	 * La cita creada se registra aparte: es el evento que cuenta el piloto y
+	 * conviene poder buscarlo solo. Lleva identificadores y la hora, nunca el
+	 * nombre ni el teléfono de quien reservó.
+	 */
+	if out.Appointment != nil {
+		log.Info("cita creada",
+			slog.String("appointment_id", out.Appointment.ID),
+			slog.String("business_id", out.Appointment.BusinessID),
+			slog.String("service_id", out.Appointment.ServiceID),
+			slog.Time("starts_at", out.Appointment.StartsAt),
+			slog.Int64("duration_min", int64(out.Appointment.EndsAt.Sub(out.Appointment.StartsAt).Minutes())),
+		)
+	}
+}
+
+// bookingInput traduce el contexto ya resuelto del handler al del paquete de
+// conversación. El teléfono del cliente es su wa_id.
+func (h *Handler) bookingInput(rc ReplyContext, msg TextMessage) conversation.Input {
+	return conversation.Input{
+		Business:    rc.Business,
+		Services:    rc.Services,
+		Hours:       rc.Hours,
+		Phone:       NormalizeRecipient(msg.From),
+		ProfileName: msg.ProfileName,
+		Text:        msg.Text,
+		Fallback:    bookingAnswer(rc.Business),
+	}
 }
 
 /*

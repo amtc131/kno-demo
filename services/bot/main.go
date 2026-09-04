@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -24,8 +25,12 @@ import (
 
 	"github.com/amtc131/kno-demo/packages/events"
 	"github.com/amtc131/kno-demo/services/bot/internal/ai"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/amtc131/kno-demo/services/bot/internal/booking"
 	"github.com/amtc131/kno-demo/services/bot/internal/business"
 	"github.com/amtc131/kno-demo/services/bot/internal/config"
+	"github.com/amtc131/kno-demo/services/bot/internal/conversation"
 	"github.com/amtc131/kno-demo/services/bot/internal/db"
 	"github.com/amtc131/kno-demo/services/bot/internal/httpx"
 	"github.com/amtc131/kno-demo/services/bot/internal/messaging"
@@ -68,6 +73,44 @@ func run() error {
 		}
 	}))
 	messaging.NewHandler(provider, publisher, logger).Register(mux)
+
+	/*
+	 * /ready se monta siempre.
+	 *
+	 * Antes solo existía con WhatsApp activo, y era justo al revés de lo que
+	 * hace falta: si alguien apaga el interruptor para diagnosticar, el endpoint
+	 * que dice si el servicio puede atender desaparecía en el peor momento. Sin
+	 * base configurada responde 200 diciendo que no la necesita.
+	 */
+	var readiness atomic.Pointer[pgxpool.Pool]
+	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
+		pool := readiness.Load()
+		if pool == nil {
+			httpx.JSON(w, http.StatusOK, map[string]string{
+				"status":   "ready",
+				"service":  cfg.ServiceName,
+				"database": "no configurada",
+			})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), readinessTimeout)
+		defer cancel()
+
+		if err := pool.Ping(ctx); err != nil {
+			logger.Warn("readiness: PostgreSQL no responde",
+				slog.String("error_category", "database"))
+			httpx.Error(w, http.StatusServiceUnavailable, "not_ready",
+				"la base de datos no responde")
+			return
+		}
+
+		httpx.JSON(w, http.StatusOK, map[string]string{
+			"status":   "ready",
+			"service":  cfg.ServiceName,
+			"database": "ok",
+		})
+	})
 
 	/*
 	 * WhatsApp Cloud API. Solo se monta si está configurada; si lo está y le
@@ -114,36 +157,35 @@ func run() error {
 			}
 		}
 
-		/*
-		 * Readiness: /health dice que el proceso vive, /ready que puede
-		 * atender un mensaje real.
-		 *
-		 * Sin PostgreSQL el bot no puede resolver el negocio de un
-		 * phone_number_id, así que aceptaría el webhook y no respondería a
-		 * nadie. Solo se monta con WhatsApp activo, que es cuando hay base.
-		 */
 		repo := business.NewPostgresRepository(pool)
-		mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
-			ctx, cancel := context.WithTimeout(r.Context(), readinessTimeout)
-			defer cancel()
+		// A partir de aquí /ready comprueba de verdad la base.
+		readiness.Store(pool)
 
-			if err := repo.Ping(ctx); err != nil {
-				logger.Warn("readiness: PostgreSQL no responde",
-					slog.String("error_category", "database"))
-				httpx.Error(w, http.StatusServiceUnavailable, "not_ready",
-					"la base de datos no responde")
-				return
-			}
+		/*
+		 * Conversación de reserva, opcional.
+		 *
+		 * Con BOOKING_CONVERSATION_ENABLED=false —lo de por defecto— se pasa nil
+		 * y la intención de reservar sigue contestando el enlace externo del
+		 * negocio, sin ninguna otra diferencia. El estado vive en memoria y por
+		 * instancia, igual que el deduplicador: cubre una conversación real de
+		 * unos minutos, no un reinicio.
+		 */
+		var conversations *conversation.Service
+		if cfg.WhatsApp.BookingConversation {
+			bookings := booking.NewService(repo, booking.NewPostgresRepository(pool))
+			conversations = conversation.NewService(
+				bookings,
+				conversation.NewMemoryStore(cfg.WhatsApp.BookingConversationTTL),
+			)
+		}
 
-			httpx.JSON(w, http.StatusOK, map[string]string{
-				"status":   "ready",
-				"service":  cfg.ServiceName,
-				"database": "ok",
-			})
-		})
-
-		// Deduplicación en memoria y por instancia: cubre el reenvío de Meta,
-		// no un reinicio. Ver whatsapp.MemoryDeduplicator.
+		/*
+		 * Deduplicación en PostgreSQL: sobrevive a un reinicio.
+		 *
+		 * Con la de memoria, reiniciar el bot hacía que un reenvío de Meta se
+		 * atendiera como nuevo y el cliente recibiera dos veces lo mismo. Ver
+		 * whatsapp.PostgresDeduplicator y la migración 000006.
+		 */
 		webhook, err := whatsapp.NewHandler(
 			whatsapp.Config{
 				VerifyToken:     cfg.WhatsApp.VerifyToken,
@@ -152,8 +194,9 @@ func run() error {
 				AIMinConfidence: cfg.AI.MinConfidence,
 			},
 			client,
-			whatsapp.NewMemoryDeduplicator(whatsapp.DefaultDedupTTL),
+			whatsapp.NewPostgresDeduplicator(pool, whatsapp.DefaultDedupTTL),
 			repo,
+			conversations,
 			interpreter,
 			logger,
 		)
@@ -168,6 +211,7 @@ func run() error {
 			slog.Bool("ai_enabled", cfg.AI.Enabled),
 			slog.String("ai_interpreter", cfg.AI.Provider),
 			slog.String("ai_model", cfg.AI.Model),
+			slog.Bool("booking_conversation", cfg.WhatsApp.BookingConversation),
 		)
 	}
 

@@ -71,6 +71,20 @@ services:
       # 0 = el servicio se expone directo, así que X-Forwarded-For se ignora.
       # Detrás de un balanceador o CDN, indicar cuántos proxies hay delante.
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-0}
+    # Se reinicia solo ante un crash: sin esto, un fallo deja al negocio sin servicio hasta que alguien lo mire.
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    # Sin tope, el driver json-file llena el disco del VPS con el tiempo.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     ports:
       - "8081:8081"
     depends_on:
@@ -106,6 +120,11 @@ services:
       META_APP_SECRET: ${META_APP_SECRET:-}
       WHATSAPP_GRAPH_API_VERSION: ${WHATSAPP_GRAPH_API_VERSION:-v21.0}
       WHATSAPP_HTTP_TIMEOUT: ${WHATSAPP_HTTP_TIMEOUT:-5s}
+      # Reserva dentro de WhatsApp. Apagada por defecto: la intención de
+      # reservar sigue contestando el enlace externo del negocio. Ver
+      # services/bot/internal/conversation y docs/booking.md.
+      BOOKING_CONVERSATION_ENABLED: ${BOOKING_CONVERSATION_ENABLED:-false}
+      CONVERSATION_TTL: ${CONVERSATION_TTL:-15m}
       # Interpretación con un LLM. Apagada por defecto: el bot funciona igual
       # sin ella. El modelo solo clasifica lo que el matcher no entiende; nunca
       # escribe la respuesta ni ve el catálogo, los precios ni los enlaces.
@@ -125,6 +144,20 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
+    # Se reinicia solo ante un crash: sin esto, un fallo deja al negocio sin servicio hasta que alguien lo mire.
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/ready || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    # Sin tope, el driver json-file llena el disco del VPS con el tiempo.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     ports:
       - "8082:8082"
 
@@ -153,6 +186,20 @@ services:
     # así que se deja: cerrarlo exige antes que la API sirva o redirija los
     # archivos, o un CDN delante. Es lo natural cuando el almacenamiento pase a
     # R2/S3 y el servicio deje de servir archivos.
+    # Se reinicia solo ante un crash: sin esto, un fallo deja al negocio sin servicio hasta que alguien lo mire.
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8083/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    # Sin tope, el driver json-file llena el disco del VPS con el tiempo.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     ports:
       - "8083:8083"
     volumes:

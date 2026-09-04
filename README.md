@@ -657,10 +657,32 @@ Cada mensaje deja una línea `respuesta resuelta` con el camino que tomó:
 | `ia` | El matcher no lo entendió y la interpretación del modelo se usó. |
 | `fallback` | Nadie lo entendió: el cliente recibió el saludo genérico. |
 | `confianza_baja` / `intencion_no_accionable` | El modelo contestó, pero no lo bastante bien. |
+| `booking_conversation_start` | Arrancó una reserva dentro de WhatsApp. |
+| `booking_conversation` | Un paso de una reserva en curso. |
+| `booking_conversation_giveup` | La reserva se abandonó y el cliente recibió el enlace externo. |
 
 Campos útiles: `business_id`, `message_id`, `phone_number_id`, `from`
 (enmascarado), `ai_used`, `interpreter`, `model`, `intent`, `confidence`,
 `attempts`, `latency_ms`, `error_category`, `provider_status`.
+
+En los caminos de reserva, además: `step` (el paso que respondía el mensaje) y
+`next` (dónde quedó el cliente; vacío = la conversación terminó). Con esos dos
+se ve **en qué paso abandona la gente**, que es el dato que un piloto necesita:
+
+```bash
+# Embudo: cuántos mensajes atendió cada paso
+docker compose logs bot | grep -o '"step":"[a-z]*"' | sort | uniq -c
+
+# Reservas completadas
+docker compose logs bot | grep '"msg":"cita creada"'
+
+# Abandonos
+docker compose logs bot | grep '"path":"booking_conversation_giveup"'
+```
+
+Cada reserva completada deja una línea `cita creada` con `appointment_id`,
+`business_id`, `service_id`, `starts_at` y `duration_min`. **Sin el nombre ni el
+teléfono de quien reservó**: para eso está la base.
 
 Los `path=fallback` son la lista de trabajo: son los mensajes que hoy no se
 saben contestar.
@@ -684,7 +706,90 @@ docker compose down         # todo, conservando los datos
 `make clean` borra el volumen de PostgreSQL. No es una forma de reiniciar: es
 una forma de perder los datos del piloto.
 
-### 7. Troubleshooting
+### 7. Qué sobrevive a un reinicio
+
+| Estado | Dónde vive | Al reiniciar |
+| --- | --- | --- |
+| Citas | tabla `appointments` | se conservan |
+| Mensajes ya contestados | tabla `processed_messages` | se conservan: un reenvío de Meta se sigue descartando |
+| Conversaciones a medias | memoria del proceso | **se pierden**: el cliente tiene que escribir "quiero una cita" otra vez |
+| Cuota de llamadas a la IA | memoria del proceso | se reinicia |
+
+Los servicios llevan `restart: unless-stopped`: un crash se recupera solo. El
+`healthcheck` marca el contenedor como `unhealthy`, pero **Docker no lo reinicia
+por eso**; el reinicio automático cubre la caída del proceso, que es el fallo
+real que se ha visto.
+
+```bash
+docker compose ps           # STATUS dice healthy / unhealthy
+curl -s localhost:8082/ready
+```
+
+### 8. Desplegar
+
+```bash
+# 1. Verificar antes de tocar nada
+gofmt -l services packages          # sin salida
+cd services/bot && go vet ./... && go test ./... && cd -
+npm run typecheck && npm test
+
+# 2. Respaldar lo que no se puede reconstruir
+cp .env .env.backup                 # fuera de la máquina, cifrado
+docker compose exec -T postgres pg_dump -U kno kno > backup-$(date +%F).sql
+
+# 3. Etiquetar lo que se despliega
+git tag piloto-$(date +%Y%m%d) && git push --tags
+
+# 4. Desplegar
+docker compose build bot
+docker compose up -d bot            # migrate corre antes, solo
+docker compose run --rm migrate -path /migrations \
+  -database "postgres://kno:kno@postgres:5432/kno?sslmode=disable" version
+```
+
+### 9. Smoke test
+
+Sin esto, un despliegue no está terminado.
+
+```bash
+curl -s localhost:8082/ready        # {"status":"ready","database":"ok"}
+docker compose ps                   # bot: healthy
+```
+
+Y desde WhatsApp, con un teléfono real:
+
+1. `hola` → responde el saludo.
+2. `donde estan` → responde el enlace de Maps.
+3. `quiero una cita` → abre el menú de servicios.
+4. `cancelar` → cierra la reserva sin crear nada.
+
+Comprobar en el log que apareció `booking_conversation_start` y que
+`appointments` no creció:
+
+```bash
+docker compose logs --tail 50 bot | grep booking_conversation
+docker compose exec -T postgres psql -U kno -d kno -c "SELECT count(*) FROM appointments;"
+```
+
+### 10. Rollback
+
+```bash
+git checkout <tag anterior>
+docker compose build bot
+docker compose up -d bot
+```
+
+Y repetir el smoke test.
+
+**Las migraciones no se revierten**: este repo solo tiene `.up.sql`. Por eso
+toda migración debe ser **compatible hacia atrás** —tablas nuevas, columnas
+nuevas nullable— de modo que el binario anterior siga funcionando con el esquema
+nuevo. `000006_processed_messages` cumple: si se vuelve a una versión que no
+conoce la tabla, el bot deduplica en memoria y la tabla se queda ahí sin
+molestar. Si alguna vez hace falta una migración que rompa eso, el rollback deja
+de ser un `git checkout` y hay que planearlo aparte.
+
+### 11. Troubleshooting
 
 **El bot no arranca y menciona `DATABASE_URL`** — falta la variable con
 `WHATSAPP_ENABLED=true`, o PostgreSQL no está levantado. Comprueba
