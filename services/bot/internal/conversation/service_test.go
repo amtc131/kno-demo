@@ -53,11 +53,21 @@ type fakeBooker struct {
 	slotsErr  error
 	createErr error
 
+	// step es la duración del servicio en minutos, que es el paso de la rejilla
+	// de huecos. Cambiarlo mueve los huecos a horas no redondas, que es donde
+	// una hora aproximada tiene sentido.
+	step int
+
 	created []booking.NewAppointment
 }
 
 func newFakeBooker(loc *time.Location) *fakeBooker {
-	return &fakeBooker{loc: loc, busy: map[time.Time]bool{}, emptyDays: map[time.Time]bool{}}
+	return &fakeBooker{
+		loc:       loc,
+		busy:      map[time.Time]bool{},
+		emptyDays: map[time.Time]bool{},
+		step:      30,
+	}
 }
 
 func (f *fakeBooker) GetAvailableSlots(_ context.Context, _, _ string, date time.Time) ([]booking.Slot, error) {
@@ -69,13 +79,21 @@ func (f *fakeBooker) GetAvailableSlots(_ context.Context, _, _ string, date time
 		return nil, nil
 	}
 
+	step := f.step
+	if step <= 0 {
+		step = 30
+	}
+
 	var slots []booking.Slot
-	for minutes := 8 * 60; minutes+30 <= 17*60; minutes += 30 {
+	for minutes := 8 * 60; minutes+step <= 17*60; minutes += step {
 		start := day.Add(time.Duration(minutes) * time.Minute)
 		if f.busy[start] {
 			continue
 		}
-		slots = append(slots, booking.Slot{StartsAt: start, EndsAt: start.Add(30 * time.Minute)})
+		slots = append(slots, booking.Slot{
+			StartsAt: start,
+			EndsAt:   start.Add(time.Duration(step) * time.Minute),
+		})
 	}
 	return slots, nil
 }

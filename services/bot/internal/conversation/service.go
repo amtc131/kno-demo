@@ -247,12 +247,17 @@ func (s *Service) Handle(ctx context.Context, in Input) (Outcome, error) {
 // --- pasos -----------------------------------------------------------------
 
 func (s *Service) onService(ctx context.Context, in Input, state State, text string) (string, bool, error) {
-	choice, ok := pick(text, len(state.ServiceIDs))
-	if !ok {
-		return s.retry(ctx, in, state, "No entendí cuál. Responde con el número del servicio.")
+	offered := offeredServices(in.Services, state.ServiceIDs)
+	res := resolveService(text, offered)
+
+	if res.Ambiguous() {
+		return s.narrowServices(ctx, in, state, offered, res.Candidates)
+	}
+	if !res.Ok {
+		return s.retry(ctx, in, state, "No entendí cuál. Dime el número o el nombre del servicio.")
 	}
 
-	state.ServiceID = state.ServiceIDs[choice]
+	state.ServiceID = offered[res.Index].ID
 	reply, ok := s.askDay(ctx, in, state, "")
 	if !ok {
 		return s.giveUp(ctx, in)
@@ -260,13 +265,44 @@ func (s *Service) onService(ctx context.Context, in Input, state State, text str
 	return reply, true, nil
 }
 
-func (s *Service) onDay(ctx context.Context, in Input, state State, text string) (string, bool, error) {
-	choice, ok := pick(text, len(state.Days))
-	if !ok {
-		return s.retry(ctx, in, state, "No entendí qué día. Responde con el número.")
+/*
+ * narrowServices vuelve a preguntar con los candidatos y solo con ellos.
+ *
+ * La lista ofrecida se reduce en el estado, así que el número que responda el
+ * cliente se resuelve contra lo que acaba de ver. Cuenta como intento: sin eso,
+ * una respuesta que siempre empata dejaría la conversación dando vueltas.
+ */
+func (s *Service) narrowServices(ctx context.Context, in Input, state State, offered []business.Service, candidates []int) (string, bool, error) {
+	ids := make([]string, 0, len(candidates))
+	labels := make([]string, 0, len(candidates))
+	for _, i := range candidates {
+		ids = append(ids, offered[i].ID)
+		labels = append(labels, offered[i].Name)
 	}
 
-	state.Day = state.Days[choice]
+	state.ServiceIDs = ids
+	return s.retry(ctx, in, state,
+		"¿Cuál de estos?\n\n"+numbered(labels)+"\n\nResponde con el número o el nombre.")
+}
+
+func (s *Service) onDay(ctx context.Context, in Input, state State, text string) (string, bool, error) {
+	// El "ahora" se sitúa en la zona del negocio: "mañana" es mañana allí.
+	now := s.now()
+	if loc, err := time.LoadLocation(in.Business.Timezone); err == nil {
+		now = now.In(loc)
+	}
+
+	res := resolveDay(text, state.Days, now)
+
+	if res.Ambiguous() {
+		return s.narrowDays(ctx, in, state, res.Candidates)
+	}
+	if !res.Ok {
+		return s.retry(ctx, in, state,
+			"No entendí qué día. Dime el número, el día de la semana o *mañana*.")
+	}
+
+	state.Day = state.Days[res.Index]
 	reply, ok, err := s.askSlot(ctx, in, state, "")
 	if err != nil {
 		return s.giveUpOnError(ctx, in, err)
@@ -283,25 +319,54 @@ func (s *Service) onDay(ctx context.Context, in Input, state State, text string)
 	return reply, true, nil
 }
 
-func (s *Service) onSlot(ctx context.Context, in Input, state State, text string) (string, bool, error) {
-	choice, ok := pick(text, len(state.Slots))
-	if !ok {
-		return s.retry(ctx, in, state, "No entendí la hora. Responde con el número.")
+// narrowDays reduce los días ofrecidos a los que encajan. Pasa con un negocio
+// que abre un solo día por semana: "lunes" señala a cinco lunes distintos.
+func (s *Service) narrowDays(ctx context.Context, in Input, state State, candidates []int) (string, bool, error) {
+	days := make([]time.Time, 0, len(candidates))
+	labels := make([]string, 0, len(candidates))
+	for _, i := range candidates {
+		days = append(days, state.Days[i])
+		labels = append(labels, longDate(state.Days[i]))
 	}
 
-	state.SlotStart = state.Slots[choice]
+	state.Days = days
+	return s.retry(ctx, in, state,
+		"¿Cuál de estos días?\n\n"+numbered(labels)+"\n\nResponde con el número.")
+}
+
+func (s *Service) onSlot(ctx context.Context, in Input, state State, text string) (string, bool, error) {
+	res := resolveSlot(text, state.Slots)
+	if !res.Ok {
+		return s.retry(ctx, in, state,
+			"No entendí la hora. Dime el número o la hora, por ejemplo 10:15.")
+	}
+
+	state.SlotStart = state.Slots[res.Index]
 	state.Attempts = 0
+
+	/*
+	 * Una hora aproximada elige el hueco más cercano, pero no reserva: se dice
+	 * cuál es y se pasa por la confirmación de siempre. El cliente ve la hora
+	 * exacta antes de que exista ninguna cita.
+	 */
+	note := ""
+	if res.Approx {
+		note = "Lo más cercano que tengo es a las " + clock(state.SlotStart) + "."
+	}
 
 	// Con el nombre del perfil de WhatsApp no hace falta preguntarlo.
 	if state.CustomerName != "" {
-		return s.askConfirm(ctx, in, state)
+		return s.askConfirm(ctx, in, state, note)
 	}
 
 	state.Step = StepName
 	if err := s.store.Save(ctx, in.Business.ID, in.Phone, state); err != nil {
 		return "", false, err
 	}
-	return "¿A nombre de quién la agendo?", true, nil
+	if note != "" {
+		note += " "
+	}
+	return note + "¿A nombre de quién la agendo?", true, nil
 }
 
 func (s *Service) onName(ctx context.Context, in Input, state State, text string) (string, bool, error) {
@@ -312,7 +377,7 @@ func (s *Service) onName(ctx context.Context, in Input, state State, text string
 
 	state.CustomerName = name
 	state.Attempts = 0
-	return s.askConfirm(ctx, in, state)
+	return s.askConfirm(ctx, in, state, "")
 }
 
 func (s *Service) onConfirm(ctx context.Context, in Input, state State, text string) (string, bool, *booking.Appointment, error) {
@@ -445,14 +510,17 @@ func (s *Service) askSlot(ctx context.Context, in Input, state State, header str
 		"\n\nResponde con el número. Escribe *cancelar* para salir.", true, nil
 }
 
-func (s *Service) askConfirm(ctx context.Context, in Input, state State) (string, bool, error) {
+func (s *Service) askConfirm(ctx context.Context, in Input, state State, note string) (string, bool, error) {
 	state.Step = StepConfirm
 	if err := s.store.Save(ctx, in.Business.ID, in.Phone, state); err != nil {
 		return "", false, err
 	}
 
 	name := serviceName(in.Services, state.ServiceID)
-	return fmt.Sprintf("Confirmo tu cita:\n\n• %s\n• %s a las %s\n• A nombre de %s\n\n"+
+	if note != "" {
+		note += "\n\n"
+	}
+	return note + fmt.Sprintf("Confirmo tu cita:\n\n• %s\n• %s a las %s\n• A nombre de %s\n\n"+
 		"¿Confirmo? Responde *sí* o *no*.",
 		name, longDate(state.SlotStart), clock(state.SlotStart), state.CustomerName,
 	), true, nil
@@ -498,6 +566,26 @@ func bookableServices(services []business.Service) []business.Service {
 	for _, svc := range services {
 		if svc.DurationMinutes > 0 {
 			out = append(out, svc)
+		}
+	}
+	return out
+}
+
+/*
+ * offeredServices devuelve, en el orden en que se enumeraron, los servicios que
+ * el cliente tiene delante.
+ *
+ * Es lo que se le pasa al resolver: interpretar contra el catálogo entero
+ * podría elegir algo que nunca se le ofreció.
+ */
+func offeredServices(all []business.Service, ids []string) []business.Service {
+	out := make([]business.Service, 0, len(ids))
+	for _, id := range ids {
+		for _, svc := range all {
+			if svc.ID == id {
+				out = append(out, svc)
+				break
+			}
 		}
 	}
 	return out
@@ -599,8 +687,9 @@ var (
 		"cancelar": true, "cancela": true, "salir": true, "no gracias": true, "olvidalo": true,
 	}
 	yesWords = map[string]bool{
-		"si": true, "sii": true, "claro": true, "confirmo": true, "dale": true,
-		"ok": true, "va": true, "sale": true, "1": true,
+		"si": true, "sii": true, "claro": true, "confirmo": true, "confirmar": true,
+		"dale": true, "ok": true, "va": true, "sale": true, "correcto": true,
+		"perfecto": true, "1": true,
 	}
 	noWords = map[string]bool{
 		"no": true, "nel": true, "mejor no": true, "2": true,
@@ -613,9 +702,12 @@ func isNo(text string) bool     { return noWords[normalize(text)] }
 
 // normalize baja a minúsculas y quita los acentos que importan en español.
 func normalize(text string) string {
+	// La ñ también: quien escribe "mañana" y quien escribe "manana" quieren lo
+	// mismo, y en WhatsApp llegan las dos formas.
 	replacer := strings.NewReplacer(
 		"á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ü", "u",
 		"Á", "a", "É", "e", "Í", "i", "Ó", "o", "Ú", "u", "Ü", "u",
+		"ñ", "n", "Ñ", "n",
 	)
 	return strings.TrimSpace(strings.ToLower(replacer.Replace(text)))
 }
