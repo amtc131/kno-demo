@@ -4,3 +4,12 @@ dist
 .env.local
 *.local
 go.work.sum
+
+# Resultados de una medición puntual: se regeneran ejecutando la prueba otra
+# vez, así que no son fuente de nada y solo engordan el repositorio.
+#
+# El patrón va anclado a la raíz y solo cubre esta familia de archivos: la
+# documentación (README.md, ROADMAP.md, docs/) y cualquier benchmark
+# reproducible que se decida versionar quedan fuera. Si alguna vez hace falta
+# commitear uno a propósito, `git add -f` lo permite.
+/kno_*_benchmark.*
