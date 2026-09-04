@@ -142,25 +142,46 @@ func (s *Service) Start(ctx context.Context, in Input) (Outcome, bool) {
 	// Con un solo servicio reservable no hay nada que elegir: se salta el paso.
 	if len(bookable) == 1 {
 		state.ServiceID = bookable[0].ID
-		reply, ok := s.askDay(ctx, in, state, "")
-		if !ok {
-			return Outcome{}, false
-		}
-		return Outcome{Reply: reply, Handled: true, Next: StepDay}, true
 	}
 
-	state.Step = StepService
-	state.ServiceIDs = serviceIDs(bookable)
-	if err := s.store.Save(ctx, in.Business.ID, in.Phone, state); err != nil {
+	/*
+	 * El mensaje que abre la conversación también se mina.
+	 *
+	 * "quiero una cita" no dice nada y se cae en la pregunta de siempre, pero
+	 * "quiero corte moderno mañana a las 10" trae los tres campos y no tiene
+	 * sentido preguntarlos uno por uno.
+	 */
+	filled, res, err := s.fill(ctx, in, state, in.Text)
+	if err != nil {
+		return Outcome{}, false
+	}
+	state = filled
+
+	// Nada aprovechable y falta el servicio: la pregunta de bienvenida.
+	if res.Need == StepService && res.Filled == 0 && len(res.Candidates) == 0 {
+		state.Step = StepService
+		state.ServiceIDs = serviceIDs(bookable)
+		if err := s.store.Save(ctx, in.Business.ID, in.Phone, state); err != nil {
+			return Outcome{}, false
+		}
+		return Outcome{
+			Reply: "Con gusto 💈 ¿Qué servicio quieres?\n\n" + numbered(serviceLabels(bookable)) +
+				"\n\nResponde con el número. Escribe *cancelar* para salir.",
+			Handled: true,
+			Next:    StepService,
+		}, true
+	}
+
+	reply, handled, err := s.render(ctx, in, state, res)
+	if err != nil || !handled {
 		return Outcome{}, false
 	}
 
-	return Outcome{
-		Reply: "Con gusto 💈 ¿Qué servicio quieres?\n\n" + numbered(serviceLabels(bookable)) +
-			"\n\nResponde con el número. Escribe *cancelar* para salir.",
-		Handled: true,
-		Next:    StepService,
-	}, true
+	out := Outcome{Reply: reply, Handled: true}
+	if next, ok, err := s.store.Get(ctx, in.Business.ID, in.Phone); err == nil && ok {
+		out.Next = next.Step
+	}
+	return out, true
 }
 
 /*
@@ -202,12 +223,10 @@ func (s *Service) Handle(ctx context.Context, in Input) (Outcome, error) {
 	)
 
 	switch state.Step {
-	case StepService:
-		reply, handled, stepErr = s.onService(ctx, in, state, text)
-	case StepDay:
-		reply, handled, stepErr = s.onDay(ctx, in, state, text)
-	case StepSlot:
-		reply, handled, stepErr = s.onSlot(ctx, in, state, text)
+	case StepService, StepDay, StepSlot:
+		// Los tres son el mismo problema —qué campos faltan— y los resuelve la
+		// misma función: el mensaje puede traer uno, dos o los tres.
+		reply, handled, stepErr = s.onFields(ctx, in, state, text)
 	case StepName:
 		reply, handled, stepErr = s.onName(ctx, in, state, text)
 	case StepConfirm:
@@ -245,129 +264,6 @@ func (s *Service) Handle(ctx context.Context, in Input) (Outcome, error) {
 }
 
 // --- pasos -----------------------------------------------------------------
-
-func (s *Service) onService(ctx context.Context, in Input, state State, text string) (string, bool, error) {
-	offered := offeredServices(in.Services, state.ServiceIDs)
-	res := resolveService(text, offered)
-
-	if res.Ambiguous() {
-		return s.narrowServices(ctx, in, state, offered, res.Candidates)
-	}
-	if !res.Ok {
-		return s.retry(ctx, in, state, "No entendí cuál. Dime el número o el nombre del servicio.")
-	}
-
-	state.ServiceID = offered[res.Index].ID
-	reply, ok := s.askDay(ctx, in, state, "")
-	if !ok {
-		return s.giveUp(ctx, in)
-	}
-	return reply, true, nil
-}
-
-/*
- * narrowServices vuelve a preguntar con los candidatos y solo con ellos.
- *
- * La lista ofrecida se reduce en el estado, así que el número que responda el
- * cliente se resuelve contra lo que acaba de ver. Cuenta como intento: sin eso,
- * una respuesta que siempre empata dejaría la conversación dando vueltas.
- */
-func (s *Service) narrowServices(ctx context.Context, in Input, state State, offered []business.Service, candidates []int) (string, bool, error) {
-	ids := make([]string, 0, len(candidates))
-	labels := make([]string, 0, len(candidates))
-	for _, i := range candidates {
-		ids = append(ids, offered[i].ID)
-		labels = append(labels, offered[i].Name)
-	}
-
-	state.ServiceIDs = ids
-	return s.retry(ctx, in, state,
-		"¿Cuál de estos?\n\n"+numbered(labels)+"\n\nResponde con el número o el nombre.")
-}
-
-func (s *Service) onDay(ctx context.Context, in Input, state State, text string) (string, bool, error) {
-	// El "ahora" se sitúa en la zona del negocio: "mañana" es mañana allí.
-	now := s.now()
-	if loc, err := time.LoadLocation(in.Business.Timezone); err == nil {
-		now = now.In(loc)
-	}
-
-	res := resolveDay(text, state.Days, now)
-
-	if res.Ambiguous() {
-		return s.narrowDays(ctx, in, state, res.Candidates)
-	}
-	if !res.Ok {
-		return s.retry(ctx, in, state,
-			"No entendí qué día. Dime el número, el día de la semana o *mañana*.")
-	}
-
-	state.Day = state.Days[res.Index]
-	reply, ok, err := s.askSlot(ctx, in, state, "")
-	if err != nil {
-		return s.giveUpOnError(ctx, in, err)
-	}
-	if !ok {
-		// Ese día se quedó sin huecos: se vuelven a ofrecer los días.
-		reply, ok := s.askDay(ctx, in, state,
-			"Ese día ya no tiene horarios libres. Estos días sí:")
-		if !ok {
-			return s.giveUp(ctx, in)
-		}
-		return reply, true, nil
-	}
-	return reply, true, nil
-}
-
-// narrowDays reduce los días ofrecidos a los que encajan. Pasa con un negocio
-// que abre un solo día por semana: "lunes" señala a cinco lunes distintos.
-func (s *Service) narrowDays(ctx context.Context, in Input, state State, candidates []int) (string, bool, error) {
-	days := make([]time.Time, 0, len(candidates))
-	labels := make([]string, 0, len(candidates))
-	for _, i := range candidates {
-		days = append(days, state.Days[i])
-		labels = append(labels, longDate(state.Days[i]))
-	}
-
-	state.Days = days
-	return s.retry(ctx, in, state,
-		"¿Cuál de estos días?\n\n"+numbered(labels)+"\n\nResponde con el número.")
-}
-
-func (s *Service) onSlot(ctx context.Context, in Input, state State, text string) (string, bool, error) {
-	res := resolveSlot(text, state.Slots)
-	if !res.Ok {
-		return s.retry(ctx, in, state,
-			"No entendí la hora. Dime el número o la hora, por ejemplo 10:15.")
-	}
-
-	state.SlotStart = state.Slots[res.Index]
-	state.Attempts = 0
-
-	/*
-	 * Una hora aproximada elige el hueco más cercano, pero no reserva: se dice
-	 * cuál es y se pasa por la confirmación de siempre. El cliente ve la hora
-	 * exacta antes de que exista ninguna cita.
-	 */
-	note := ""
-	if res.Approx {
-		note = "Lo más cercano que tengo es a las " + clock(state.SlotStart) + "."
-	}
-
-	// Con el nombre del perfil de WhatsApp no hace falta preguntarlo.
-	if state.CustomerName != "" {
-		return s.askConfirm(ctx, in, state, note)
-	}
-
-	state.Step = StepName
-	if err := s.store.Save(ctx, in.Business.ID, in.Phone, state); err != nil {
-		return "", false, err
-	}
-	if note != "" {
-		note += " "
-	}
-	return note + "¿A nombre de quién la agendo?", true, nil
-}
 
 func (s *Service) onName(ctx context.Context, in Input, state State, text string) (string, bool, error) {
 	name := strings.TrimSpace(text)
@@ -413,6 +309,10 @@ func (s *Service) create(ctx context.Context, in Input, state State) (string, bo
 	})
 
 	if errors.Is(err, booking.ErrSlotTaken) {
+		// La hora elegida ya no vale: se suelta para que el cliente elija otra
+		// y no se confirme la vieja por inercia.
+		state.SlotStart = time.Time{}
+		state.Slots = nil
 		reply, ok, slotErr := s.askSlot(ctx, in, state,
 			"Justo acaban de tomar ese horario 😅 Estos siguen libres:")
 		if slotErr != nil {

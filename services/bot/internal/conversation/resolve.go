@@ -82,6 +82,81 @@ func meaningful(list []string) []string {
 	return out
 }
 
+/*
+ * Vocabulario de los campos, para poder quitarlo del texto del vecino.
+ *
+ * Un mensaje como "quiero corte moderno mañana" trae dos campos a la vez. El
+ * resolver de servicio exige que **todas** las palabras con contenido estén en
+ * el nombre, así que "manana" lo rompería. Antes de resolver cada campo se le
+ * quita al texto lo que pertenece a los otros.
+ */
+var (
+	dayVocabulary = map[string]bool{
+		"hoy": true, "manana": true, "pasado": true,
+		"domingo": true, "lunes": true, "martes": true, "miercoles": true,
+		"jueves": true, "viernes": true, "sabado": true,
+	}
+	timeVocabulary = map[string]bool{
+		"las": true, "la": true, "como": true, "sobre": true, "tipo": true,
+		"am": true, "pm": true, "hrs": true, "hora": true, "horas": true,
+	}
+)
+
+func isClockField(field string) bool { return strings.Contains(field, ":") }
+
+func isNumberField(field string) bool {
+	_, err := strconv.Atoi(field)
+	return err == nil
+}
+
+/*
+ * serviceText deja solo lo que puede nombrar un servicio.
+ *
+ * Quita días, horas y las palabras que las anuncian. Un número se quita solo si
+ * viene pegado a una de esas marcas ("a las 10", "viernes 4"): así "el de 120"
+ * conserva su precio, que es lo que lo identifica.
+ */
+func serviceText(text string) string {
+	fields := strings.Fields(normalize(text))
+	kept := make([]string, 0, len(fields))
+
+	for i, f := range fields {
+		switch {
+		case dayVocabulary[f], timeVocabulary[f], isClockField(f):
+			continue
+		case isNumberField(f) && i > 0 && (dayVocabulary[fields[i-1]] || timeVocabulary[fields[i-1]]):
+			continue
+		}
+		kept = append(kept, f)
+	}
+	return strings.Join(kept, " ")
+}
+
+/*
+ * dayText deja fuera las horas, que son la única fuente de confusión con una
+ * fecha: sin esto, "el viernes a las 10:15" leería el 15 como día del mes.
+ *
+ * Los nombres de día y los números sueltos se conservan: son justamente lo que
+ * resolveDay necesita para "viernes 4".
+ */
+func dayText(text string) string {
+	fields := strings.Fields(normalize(text))
+	kept := make([]string, 0, len(fields))
+
+	for i, f := range fields {
+		switch {
+		case isClockField(f):
+			continue
+		case isNumberField(f) && i > 0 && timeVocabulary[fields[i-1]]:
+			continue
+		case timeVocabulary[f]:
+			continue
+		}
+		kept = append(kept, f)
+	}
+	return strings.Join(kept, " ")
+}
+
 // --- servicio ---------------------------------------------------------------
 
 /*
@@ -453,23 +528,33 @@ func parseClock(text string) (int, bool) {
 		return normalizeHour(hour, normalized)*60 + minute, true
 	}
 
-	// Sin dos puntos, hace falta que la frase anuncie que es una hora.
-	announced := strings.Contains(normalized, "a las") ||
-		strings.Contains(normalized, "a la ") ||
-		strings.Contains(normalized, "am") ||
-		strings.Contains(normalized, "pm") ||
-		strings.Contains(normalized, "hrs") ||
-		strings.Contains(normalized, "horas")
-	if !announced {
-		return 0, false
-	}
-
-	for _, t := range list {
+	/*
+	 * Sin dos puntos, el número tiene que ir **pegado** a la marca horaria.
+	 *
+	 * Buscar el primer número de la frase se equivocaría en "el viernes 4 a las
+	 * 10", donde leería el 4. La marca va delante ("a las 10") o detrás
+	 * ("10 am"), y solo ese número cuenta como hora.
+	 */
+	for i, t := range list {
 		hour, err := strconv.Atoi(t)
 		if err != nil || hour < 0 || hour > 23 {
 			continue
 		}
-		return normalizeHour(hour, normalized) * 60, true
+
+		before, after := "", ""
+		if i > 0 {
+			before = list[i-1]
+		}
+		if i+1 < len(list) {
+			after = list[i+1]
+		}
+
+		anchored := before == "las" || before == "la" ||
+			after == "am" || after == "pm" || after == "hrs" ||
+			after == "hora" || after == "horas"
+		if anchored {
+			return normalizeHour(hour, normalized) * 60, true
+		}
 	}
 	return 0, false
 }

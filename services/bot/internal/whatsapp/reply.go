@@ -115,7 +115,7 @@ func fastReply(rc ReplyContext) (string, ai.Intent, bool) {
 	tokens := tokenize(rc.Text)
 
 	switch {
-	case mentionsAny(tokens, bookingWords):
+	case wantsBooking(rc, tokens):
 		return bookingAnswer(rc.Business), ai.IntentBooking, true
 	case mentionsAny(tokens, locationWords):
 		return locationAnswer(rc.Business), ai.IntentLocation, true
@@ -210,6 +210,92 @@ func hoursForHint(rc ReplyContext, hint string) string {
 		return answer
 	}
 	return weeklyHours(rc.Hours)
+}
+
+/*
+ * wantsBooking decide si el mensaje pide una cita.
+ *
+ * Antes bastaba una palabra de reserva ("cita", "agendar"). Eso dejaba fuera la
+ * forma en que la gente pide de verdad —"quiero corte moderno mañana"—, que
+ * caía en la rama temporal y recibía el horario del negocio en vez de abrir la
+ * conversación de reserva.
+ *
+ * La regla, en orden:
+ *
+ *  1. Una palabra de reserva es suficiente, como siempre.
+ *  2. Una pregunta explícita por el horario o por el precio **no** es una
+ *     reserva, aunque nombre un servicio y un día: "¿abren mañana?" y "cuánto
+ *     cuesta el corte el martes" siguen siendo lo que son.
+ *  3. Nombrar un servicio real del negocio y situarlo en el tiempo sí lo es.
+ *
+ * El servicio se reconoce con matchServices, contra el catálogo del negocio que
+ * llega en el contexto: no hay ninguna lista de servicios escrita aquí, así que
+ * esto vale igual para una barbería que para un salón.
+ */
+func wantsBooking(rc ReplyContext, tokens []string) bool {
+	if mentionsAny(tokens, bookingWords) {
+		return true
+	}
+	if mentionsAny(tokens, hoursWords) || mentionsAny(tokens, catalogWords) {
+		return false
+	}
+	if len(matchServices(rc.Services, tokens)) == 0 {
+		return false
+	}
+	return mentionsWhen(rc.Text, tokens)
+}
+
+/*
+ * mentionsWhen dice si el mensaje sitúa algo en el tiempo.
+ *
+ * Son referencias que dan el horario por sabido y hablan de cuándo quiere venir
+ * el cliente: un día ("mañana", "el martes", "pasado mañana") o una hora
+ * ("10:30", "a las 10"). Por sí solas no significan nada —"¿abren mañana?" es
+ * una pregunta de horario—: solo cuentan acompañando al nombre de un servicio.
+ */
+func mentionsWhen(text string, tokens []string) bool {
+	if mentionsAny(tokens, tomorrowWords) || mentionsAny(tokens, todayWords) ||
+		mentionsAny(tokens, weekdayTokens) || contains(tokens, "pasado") {
+		return true
+	}
+	if hasClock(text) {
+		return true
+	}
+
+	// "a las 10": la marca horaria seguida de un número.
+	for i, t := range tokens {
+		if t != "las" && t != "la" {
+			continue
+		}
+		if i+1 < len(tokens) && isDigits(tokens[i+1]) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasClock busca un reloj escrito, "8:00" o "10:30". Se mira el texto crudo
+// porque tokenize parte por los dos puntos y perdería la forma.
+func hasClock(text string) bool {
+	runes := []rune(text)
+	for i := 1; i+1 < len(runes); i++ {
+		if runes[i] == ':' && unicode.IsDigit(runes[i-1]) && unicode.IsDigit(runes[i+1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDigits(token string) bool {
+	if token == "" {
+		return false
+	}
+	for _, r := range token {
+		if !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func bookingAnswer(biz business.Business) string {

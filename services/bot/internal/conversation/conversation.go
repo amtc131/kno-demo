@@ -51,6 +51,16 @@ type State struct {
 
 	CustomerName string
 
+	/*
+	 * Pending es el último mensaje que aportó algo y dejó campos sin cubrir.
+	 *
+	 * Existe para no perder lo bueno de un mensaje que traía varios datos:
+	 * "corte moderno el sábado a las 10", con el sábado cerrado, conserva el
+	 * servicio y la hora, y al responder "lunes" la reserva queda completa sin
+	 * volver a preguntar por la hora.
+	 */
+	Pending string
+
 	// Attempts cuenta respuestas que no se entendieron en el paso actual. Se
 	// reinicia al avanzar.
 	Attempts int
