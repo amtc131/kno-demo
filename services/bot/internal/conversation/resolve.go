@@ -167,10 +167,18 @@ func dayText(text string) string {
  *  1. El número de la opción. Un número suelto siempre es la opción, nunca un
  *     precio: es lo que el mensaje anterior le pidió al cliente.
  *  2. El nombre exacto, ya normalizado.
- *  3. Las palabras distintivas: todas las palabras con contenido de la
+ *  3. El nombre del servicio dicho **dentro** de una frase más larga: todas las
+ *     palabras distintivas del nombre aparecen en el mensaje. Ver matchByName.
+ *  4. Las palabras distintivas al revés: todas las palabras con contenido de la
  *     respuesta tienen que aparecer en el nombre del servicio.
- *  4. El precio, y solo si señala a un único servicio.
- *  5. Una erratas de una sola letra, con la regla conservadora de abajo.
+ *  5. El precio, y solo si señala a un único servicio.
+ *  6. Una erratas de una sola letra, con la regla conservadora de abajo.
+ *
+ * Los pasos 3 y 4 son los dos sentidos de la misma pregunta y hacen falta los
+ * dos: el 3 reconoce "corte moderno" dentro de "tienes chance para un corte
+ * moderno hoy"; el 4 reconoce "el moderno", que nombra el servicio sin decirlo
+ * entero. El 3 va antes porque nombrar el servicio completo es más específico
+ * que aludir a él con una palabra.
  */
 func resolveService(text string, services []business.Service) resolution {
 	if len(services) == 0 {
@@ -195,6 +203,11 @@ func resolveService(text string, services []business.Service) resolution {
 		return unresolved()
 	}
 
+	// El nombre del servicio, dicho dentro de una frase más larga.
+	if match := matchByName(words, services); match.Ok || match.Ambiguous() {
+		return match
+	}
+
 	// Palabras distintivas: todas deben estar en el nombre.
 	if match := matchByWords(words, services, false); match.Ok || match.Ambiguous() {
 		return match
@@ -207,6 +220,106 @@ func resolveService(text string, services []business.Service) resolution {
 
 	// Última oportunidad, con tolerancia a una errata. Ver closeEnough.
 	return matchByWords(words, services, true)
+}
+
+/*
+ * matchByName reconoce el nombre de un servicio dicho dentro de una frase.
+ *
+ * Es el sentido contrario de matchByWords: en vez de exigir que todo el mensaje
+ * quepa en el nombre, exige que todo el **nombre** —sus palabras distintivas—
+ * esté en el mensaje. Sin esto, "tienes chance para un corte moderno hoy" no
+ * resolvía nada, porque "tienes" y "chance" no están en ningún nombre del
+ * catálogo, y el cliente recibía un "no entendí cuál" por algo que había dicho
+ * perfectamente.
+ *
+ * No es matching difuso: lo que se busca sale del catálogo del negocio, palabra
+ * por palabra, y tienen que estar **todas**. Un mensaje que solo trae una parte
+ * del nombre no encaja aquí —lo recoge matchByWords, que sí sabe pedir
+ * aclaración—, y una palabra suelta que aparece en varios servicios sigue sin
+ * elegir nada.
+ *
+ * Con nombres que se solapan puede encajar más de uno: "corte y barba" nombra
+ * entero el servicio "Corte y barba" y también el servicio "Barba". Ahí sí se
+ * elige, y solo ahí: cuando lo que un candidato explica lo explica otro
+ * **entero y además algo más**, el corto es una lectura peor del mismo mensaje,
+ * no otra lectura. Si dos candidatos explican cosas distintas —el cliente
+ * nombró dos servicios—, no se elige: se devuelven los dos.
+ */
+func matchByName(words []string, services []business.Service) resolution {
+	said := make(map[string]bool, len(words))
+	for _, w := range words {
+		said[w] = true
+	}
+
+	type hit struct {
+		index int
+		name  map[string]bool
+	}
+	var hits []hit
+
+	for i, svc := range services {
+		distinctive := meaningful(tokens(svc.Name))
+		/*
+		 * Un nombre hecho solo de palabras de relleno ("Servicio") no distingue
+		 * nada, y darlo por contenido lo haría encajar con cualquier mensaje,
+		 * incluido uno que no habla de servicios.
+		 */
+		if len(distinctive) == 0 {
+			continue
+		}
+
+		name := make(map[string]bool, len(distinctive))
+		all := true
+		for _, t := range distinctive {
+			if !said[t] {
+				all = false
+				break
+			}
+			name[t] = true
+		}
+		if all {
+			hits = append(hits, hit{index: i, name: name})
+		}
+	}
+
+	// Se descarta el candidato cuyo nombre está contenido entero en el de otro:
+	// ese otro explica lo mismo y más.
+	var maximal []int
+	for i, h := range hits {
+		contained := false
+		for j, other := range hits {
+			if i != j && strictSubset(h.name, other.name) {
+				contained = true
+				break
+			}
+		}
+		if !contained {
+			maximal = append(maximal, h.index)
+		}
+	}
+
+	switch len(maximal) {
+	case 0:
+		return unresolved()
+	case 1:
+		return resolved(maximal[0])
+	default:
+		return ambiguous(maximal)
+	}
+}
+
+// strictSubset dice si a está contenido en b y b tiene algo más. Dos nombres
+// con las mismas palabras distintivas no se descartan entre sí: son empate.
+func strictSubset(a, b map[string]bool) bool {
+	if len(a) >= len(b) {
+		return false
+	}
+	for word := range a {
+		if !b[word] {
+			return false
+		}
+	}
+	return true
 }
 
 /*

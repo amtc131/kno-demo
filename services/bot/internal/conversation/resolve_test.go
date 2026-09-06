@@ -191,6 +191,266 @@ func TestResolveServiceSinPalabrasUtiles(t *testing.T) {
 	}
 }
 
+// --- el nombre dentro de una frase coloquial --------------------------------
+
+/*
+ * Catálogo tal cual está en PostgreSQL, con los nombres largos de verdad.
+ *
+ * catalogo() usa "Barba y corte"; el negocio real tiene "Servicio de barba y
+ * corte", que reduce a las mismas dos palabras distintivas porque "servicio" y
+ * "de" son relleno. Esa diferencia es justo lo que hay que probar: los tests de
+ * arriba pasaban con nombres cortos y el E2E fallaba con los reales.
+ */
+func catalogoReal() []business.Service {
+	return []business.Service{
+		{ID: "corte", Name: "Corte de cabello básico", PriceCents: 10000, DurationMinutes: 30},
+		{ID: "corte-moderno", Name: "Corte moderno", PriceCents: 12000, DurationMinutes: 45},
+		{ID: "corte-barba", Name: "Servicio de barba y corte", PriceCents: 18000, DurationMinutes: 60},
+	}
+}
+
+/*
+ * Las frases exactas del E2E real, que antes acababan en "no entendí cuál".
+ *
+ * Se pasan por serviceText igual que en el flujo, porque es lo que quita el día
+ * y la hora antes de mirar el servicio.
+ */
+func TestResolveServiceNombreDentroDeFraseColoquial(t *testing.T) {
+	cases := map[string]string{
+		// Las dos del E2E.
+		"Tienes chance para un corte moderno hoy":     "corte-moderno",
+		"Hazme un huequito mañana para barba y corte": "corte-barba",
+
+		// Y las mismas sin envoltorio, que ya funcionaban.
+		"quiero corte moderno": "corte-moderno",
+		"barba y corte":        "corte-barba",
+
+		// Más variantes reales del mismo problema.
+		"me haces un corte de cabello básico porfa": "corte",
+		"oye y si me das un corte moderno":          "corte-moderno",
+	}
+
+	for entrada, wantID := range cases {
+		t.Run(entrada, func(t *testing.T) {
+			svcs := catalogoReal()
+			res := resolveService(serviceText(entrada), svcs)
+			if !res.Ok {
+				t.Fatalf("debería resolver sin IA: %+v", res)
+			}
+			if got := svcs[res.Index].ID; got != wantID {
+				t.Errorf("se esperaba %q, se obtuvo %q", wantID, got)
+			}
+		})
+	}
+}
+
+/*
+ * Lo que no puede pasar: que una frase coloquial elija un servicio por una
+ * palabra genérica compartida, o que elija cuando el cliente no dijo cuál.
+ */
+func TestResolveServiceFraseColoquialSinServicioNoElige(t *testing.T) {
+	// "corte" está en los tres nombres: sigue habiendo que preguntar cuál.
+	t.Run("quiero corte", func(t *testing.T) {
+		res := resolveService(serviceText("quiero corte"), catalogoReal())
+		if res.Ok {
+			t.Fatalf("una palabra compartida no puede elegir: %+v", res)
+		}
+		if !res.Ambiguous() || len(res.Candidates) != 3 {
+			t.Fatalf("debería devolver los tres candidatos: %+v", res)
+		}
+	})
+
+	/*
+	 * La misma palabra compartida, pero dentro de una frase coloquial, no llega
+	 * ni a candidatos: matchByWords sigue exigiendo que **todas** las palabras
+	 * del mensaje estén en el nombre, y "tienes" y "chance" no lo están.
+	 *
+	 * Lo importante es que tampoco elige, que es la regla que protege al
+	 * cliente. Que conteste "no entendí cuál" en vez de enseñar los tres
+	 * candidatos es peor respuesta, y queda anotado como deuda: arreglarlo es
+	 * tocar matchByWords, no matchByName.
+	 */
+	t.Run("palabra compartida dentro de una frase", func(t *testing.T) {
+		res := resolveService(serviceText("tienes chance para un corte"), catalogoReal())
+		if res.Ok {
+			t.Fatalf("una palabra compartida no puede elegir: %+v", res)
+		}
+	})
+
+	vacias := []string{
+		"tienes chance",
+		"quiero algo",
+		"hazme un huequito mañana",
+		"me das una vuelta",
+		"hola qué tal",
+	}
+
+	for _, entrada := range vacias {
+		t.Run(entrada, func(t *testing.T) {
+			res := resolveService(serviceText(entrada), catalogoReal())
+			if res.Ok || res.Ambiguous() {
+				t.Fatalf("no nombra ningún servicio: %+v", res)
+			}
+		})
+	}
+}
+
+/*
+ * Nombres solapados: uno contiene al otro entero.
+ *
+ * "barba y corte" nombra completo "Barba" y completo "Servicio de barba y
+ * corte". Se elige el largo —explica lo mismo y además el corte—, que es la
+ * única desambiguación que hace matchByName y no es adivinar: el corto es una
+ * lectura peor del mismo mensaje, no otra lectura.
+ */
+func TestResolveServiceNombresSolapados(t *testing.T) {
+	svcs := []business.Service{
+		{ID: "barba", Name: "Barba", PriceCents: 8000, DurationMinutes: 20},
+		{ID: "corte-barba", Name: "Servicio de barba y corte", PriceCents: 18000, DurationMinutes: 60},
+		{ID: "corte-moderno", Name: "Corte moderno", PriceCents: 12000, DurationMinutes: 45},
+	}
+
+	res := resolveService(serviceText("hazme un huequito mañana para barba y corte"), svcs)
+	if !res.Ok || svcs[res.Index].ID != "corte-barba" {
+		t.Fatalf("debería elegir el nombre más completo: %+v", res)
+	}
+
+	// Solo "barba": el largo ya no encaja entero, así que manda el corto.
+	if res := resolveService(serviceText("quiero la barba nada más"), svcs); !res.Ok ||
+		svcs[res.Index].ID != "barba" {
+		t.Fatalf("debería elegir Barba: %+v", res)
+	}
+
+	/*
+	 * Dos servicios nombrados enteros y ninguno contiene al otro: el cliente
+	 * pidió dos cosas distintas y aquí no se elige por él.
+	 */
+	res = resolveService(serviceText("quiero barba y corte moderno"), svcs)
+	if res.Ok {
+		t.Fatalf("nombró dos servicios distintos: no debería elegir: %+v", res)
+	}
+	if !res.Ambiguous() {
+		t.Fatalf("debería devolver candidatos: %+v", res)
+	}
+}
+
+/*
+ * Un nombre hecho solo de palabras de relleno no distingue nada.
+ *
+ * Sin la guarda, sus palabras distintivas serían cero, "estarían todas" en
+ * cualquier mensaje y ese servicio encajaría con todo, incluido un saludo.
+ */
+func TestResolveServiceNombreSoloDeRellenoNoEncajaConTodo(t *testing.T) {
+	svcs := []business.Service{
+		{ID: "generico", Name: "Servicio", PriceCents: 5000, DurationMinutes: 30},
+		{ID: "corte-moderno", Name: "Corte moderno", PriceCents: 12000, DurationMinutes: 45},
+	}
+
+	for _, entrada := range []string{"hola qué tal", "tienes chance", "quiero algo"} {
+		t.Run(entrada, func(t *testing.T) {
+			if res := resolveService(serviceText(entrada), svcs); res.Ok {
+				t.Fatalf("%q no nombra nada y resolvió a %q", entrada, svcs[res.Index].Name)
+			}
+		})
+	}
+
+	// Y el servicio con nombre normal se sigue reconociendo dentro de la frase.
+	if res := resolveService(serviceText("tienes chance para un corte moderno hoy"), svcs); !res.Ok ||
+		svcs[res.Index].ID != "corte-moderno" {
+		t.Fatalf("debería resolver el corte moderno: %+v", res)
+	}
+}
+
+/*
+ * Aislamiento por tenant: resolveService solo ve la lista que le pasan.
+ *
+ * El catálogo de otro negocio no puede resolver aquí ni aparecer como
+ * candidato, por muy bien que el mensaje lo nombre.
+ */
+func TestResolveServiceNoResuelveContraOtroTenant(t *testing.T) {
+	otroNegocio := []business.Service{
+		{ID: "manicure", Name: "Manicure", PriceCents: 25000, DurationMinutes: 60},
+		{ID: "pedicure", Name: "Pedicure spa", PriceCents: 30000, DurationMinutes: 60},
+	}
+
+	// La frase nombra entero un servicio del otro negocio.
+	res := resolveService(serviceText("hazme un huequito mañana para un manicure"), catalogoReal())
+	if res.Ok || res.Ambiguous() {
+		t.Fatalf("un servicio de otro negocio no existe aquí: %+v", res)
+	}
+
+	// Y al revés: el catálogo del otro no reconoce lo de Yin.
+	if res := resolveService(serviceText("tienes chance para un corte moderno hoy"), otroNegocio); res.Ok {
+		t.Fatalf("no debería resolver contra el otro catálogo: %+v", res)
+	}
+}
+
+// matchByName es puro y decide solo con el catálogo que recibe.
+func TestMatchByName(t *testing.T) {
+	svcs := catalogoReal()
+
+	cases := []struct {
+		name  string
+		words []string
+		want  string // ID esperado, "" = no resuelve
+	}{
+		{"nombre completo dentro de la frase", []string{"tienes", "chance", "corte", "moderno"}, "corte-moderno"},
+		{"nombre largo reducido a lo distintivo", []string{"hazme", "huequito", "barba", "corte"}, "corte-barba"},
+		{"nombre completo exacto", []string{"corte", "cabello", "basico"}, "corte"},
+		{"solo una palabra compartida", []string{"corte"}, ""},
+		{"palabra de otro servicio", []string{"tinte"}, ""},
+		{"sin palabras", nil, ""},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := matchByName(c.words, svcs)
+			if c.want == "" {
+				if res.Ok {
+					t.Fatalf("no debería resolver: %+v", res)
+				}
+				return
+			}
+			if !res.Ok {
+				t.Fatalf("debería resolver: %+v", res)
+			}
+			if got := svcs[res.Index].ID; got != c.want {
+				t.Errorf("se esperaba %q, se obtuvo %q", c.want, got)
+			}
+		})
+	}
+}
+
+func TestStrictSubset(t *testing.T) {
+	set := func(words ...string) map[string]bool {
+		out := make(map[string]bool, len(words))
+		for _, w := range words {
+			out[w] = true
+		}
+		return out
+	}
+
+	cases := []struct {
+		name string
+		a, b map[string]bool
+		want bool
+	}{
+		{"contenido y más corto", set("barba"), set("barba", "corte"), true},
+		{"iguales no son subconjunto estricto", set("barba"), set("barba"), false},
+		{"más largo", set("barba", "corte"), set("barba"), false},
+		{"solapan sin contener", set("corte", "moderno"), set("corte", "barba"), false},
+		{"vacío contra algo", set(), set("corte"), true},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := strictSubset(c.a, c.b); got != c.want {
+				t.Errorf("strictSubset = %v, se esperaba %v", got, c.want)
+			}
+		})
+	}
+}
+
 // --- día --------------------------------------------------------------------
 
 // Días ofrecidos: jueves 3, viernes 4, lunes 7, martes 8, miércoles 9 de
