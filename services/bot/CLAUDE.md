@@ -15,12 +15,26 @@
 reservas salen siempre de PostgreSQL. El prompt no lleva catálogo, precios, horarios ni
 URLs.
 
-Proveedor real: Gemini por `net/http` en `internal/ai`; `whatsapp` no lo conoce.
+Proveedores reales: **Gemini y OpenAI**, los dos por `net/http` en `internal/ai` y sin
+SDK; `whatsapp` no conoce ninguno. Se elige con `AI_INTERPRETER=gemini|openai|mock`, y
+cada uno lee su credencial y su modelo: `GEMINI_API_KEY`/`AI_MODEL` frente a
+`OPENAI_API_KEY`/`OPENAI_MODEL` (por defecto `gpt-5-nano`). La elección ocurre solo en
+`newInterpreter` (`main.go`): añadir un tercero es un caso más ahí y un archivo en
+`internal/ai`, nada más.
+
+Los dos comparten lo que no puede divergir: `SystemPrompt`, el enum del esquema —que sale
+de `allowedIntents`—, `ParseInterpretation` como frontera de confianza, y los decoradores.
 `AI_MAX_REQUESTS_PER_MINUTE` limita las llamadas reales y el fast path no consume cuota.
 Un 429/503 se reintenta una vez dentro del mismo presupuesto (`AI_TIMEOUT`), sin gastar
 cuota extra.
 
 Probar una frase sin WhatsApp: `go run ./cmd/ai-test "frase"`.
+
+Dentro de una conversación de reserva viva hay una segunda entrada al modelo, con
+las mismas reglas: `conversation.Hinter`, implementado por `whatsapp/hinter.go`.
+Solo entra cuando los resolvers deterministas no sacaron nada, solo devuelve
+`ServiceHint` y `DayHint`, y esas pistas se revalidan con `fill` contra el
+catálogo y el horario del negocio. Detalle en `docs/booking.md`.
 
 ## Añadir un intent
 
