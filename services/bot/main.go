@@ -161,6 +161,15 @@ func run() error {
 		// A partir de aquí /ready comprueba de verdad la base.
 		readiness.Store(pool)
 
+		// La misma configuración de IA la usan el webhook y las pistas de la
+		// conversación: un solo presupuesto y un solo umbral.
+		webhookCfg := whatsapp.Config{
+			VerifyToken:     cfg.WhatsApp.VerifyToken,
+			AppSecret:       cfg.WhatsApp.AppSecret,
+			AITimeout:       cfg.AI.Timeout,
+			AIMinConfidence: cfg.AI.MinConfidence,
+		}
+
 		/*
 		 * Conversación de reserva, opcional.
 		 *
@@ -173,9 +182,17 @@ func run() error {
 		var conversations *conversation.Service
 		if cfg.WhatsApp.BookingConversation {
 			bookings := booking.NewService(repo, booking.NewPostgresRepository(pool))
+			/*
+			 * El intérprete entra en la conversación como pistas y nada más:
+			 * solo cuando los resolvers deterministas no entienden el mensaje,
+			 * y lo que devuelva se revalida contra el catálogo y el horario del
+			 * negocio. Con AI_ENABLED=false, NewHinter devuelve nil y la
+			 * conversación es exactamente la de antes.
+			 */
 			conversations = conversation.NewService(
 				bookings,
 				conversation.NewMemoryStore(cfg.WhatsApp.BookingConversationTTL),
+				whatsapp.NewHinter(interpreter, webhookCfg, logger),
 			)
 		}
 
@@ -187,12 +204,7 @@ func run() error {
 		 * whatsapp.PostgresDeduplicator y la migración 000006.
 		 */
 		webhook, err := whatsapp.NewHandler(
-			whatsapp.Config{
-				VerifyToken:     cfg.WhatsApp.VerifyToken,
-				AppSecret:       cfg.WhatsApp.AppSecret,
-				AITimeout:       cfg.AI.Timeout,
-				AIMinConfidence: cfg.AI.MinConfidence,
-			},
+			webhookCfg,
 			client,
 			whatsapp.NewPostgresDeduplicator(pool, whatsapp.DefaultDedupTTL),
 			repo,

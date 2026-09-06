@@ -172,6 +172,38 @@ La conversación no arranca si al negocio le falta zona horaria, horario publica
 o algún servicio con duración. Misma política que la IA: si el dato no está, se
 degrada al camino que ya funciona.
 
+### La IA como última parada, dentro de la conversación
+
+Los resolvers de `resolve.go` leen la **forma** del mensaje —un número, un nombre
+del catálogo, un día con nombre, una hora escrita como tal— y con eso cubren la
+conversación normal, pero no el lenguaje coloquial: "tienes chance para un corte
+moderno hoy" moría en el paso del servicio.
+
+Ahí entra el intérprete, y solo ahí:
+
+- **Cuándo**: en los pasos de servicio, día y hora, cuando el mensaje no rellenó
+  ningún campo, no dejó candidatos que aclarar, no era un número suelto, no era
+  una corrección y no era un día entendido pero cerrado o sin huecos. El sí/no de
+  la confirmación no pasa por ahí. Es un único punto de llamada, así que **como
+  mucho una llamada por turno**; y como el enganche de la conversación va antes
+  que el matcher, dentro de una reserva esa es la única puerta al modelo.
+- **Qué puede devolver**: `conversation.Hints`, dos textos —servicio y día— y
+  nada más. La costura (`conversation.Hinter`) se declara del lado del consumidor,
+  como `Booker`: `internal/conversation` no importa `internal/ai`. El adaptador
+  vive en `whatsapp/hinter.go` y es quien aplica `AI_MIN_CONFIDENCE`, `AI_TIMEOUT`
+  y el filtro de intenciones.
+- **Cómo se revalida**: las pistas se juntan en un texto y **vuelven a pasar por
+  `fill`**, el mismo camino que valida el primer mensaje del cliente: el servicio
+  contra `in.Services` del negocio, el día contra los que abre de verdad y la hora
+  contra lo que devuelve el motor. Si no sale ningún campo resuelto, se descarta
+  todo y el turno termina en el retry de siempre. El texto del modelo no se guarda
+  en el estado.
+
+`Hinter` no devuelve error a propósito: un timeout, un 429, una confianza baja o
+un JSON inválido son, desde la conversación, "no hay pistas". Una caída del
+proveedor no puede romper una reserva en curso. Con `AI_ENABLED=false` el
+adaptador es `nil` y la conversación es exactamente la de antes.
+
 ## Pendiente para Booking V2
 
 - **Cancelar y reprogramar desde WhatsApp**: el motor ya lo soporta

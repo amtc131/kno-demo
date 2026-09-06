@@ -78,7 +78,7 @@ func TestPasadoMananaNoResuelveSiElDiaEstaCerrado(t *testing.T) {
 func TestPasadoMananaEnElFlujoPideOtraFechaYConservaElServicio(t *testing.T) {
 	loc := testLocation(t)
 	booker := newFakeBooker(loc)
-	svc := NewService(booker, NewMemoryStore(DefaultTTL))
+	svc := NewService(booker, NewMemoryStore(DefaultTTL), nil)
 	// Jueves 3 de septiembre de 2026.
 	svc.now = func() time.Time { return time.Date(2026, 9, 3, 10, 0, 0, 0, loc) }
 

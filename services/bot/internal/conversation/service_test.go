@@ -141,7 +141,7 @@ func newFixture(t *testing.T) (*Service, *fakeBooker, *time.Location) {
 	loc := testLocation(t)
 
 	booker := newFakeBooker(loc)
-	svc := NewService(booker, NewMemoryStore(DefaultTTL))
+	svc := NewService(booker, NewMemoryStore(DefaultTTL), nil)
 	svc.now = func() time.Time { return time.Date(2026, 3, 1, 12, 0, 0, 0, loc) }
 
 	return svc, booker, loc

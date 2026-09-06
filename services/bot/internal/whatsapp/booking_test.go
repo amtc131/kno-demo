@@ -86,7 +86,7 @@ func newBookingHandler(
 	booker := &stubBooker{}
 	var conversations *conversation.Service
 	if enabled {
-		conversations = conversation.NewService(booker, conversation.NewMemoryStore(conversation.DefaultTTL))
+		conversations = conversation.NewService(booker, conversation.NewMemoryStore(conversation.DefaultTTL), nil)
 	}
 
 	client := &fakeClient{}

@@ -74,6 +74,22 @@ type Config struct {
 	AIMinConfidence float64
 }
 
+/*
+ * withAIDefaults rellena lo que venga fuera de rango.
+ *
+ * Lo comparten el handler y el adaptador de pistas: los dos hablan con el mismo
+ * intérprete y no pueden acabar con presupuestos ni umbrales distintos.
+ */
+func (c Config) withAIDefaults() Config {
+	if c.AITimeout <= 0 {
+		c.AITimeout = DefaultAITimeout
+	}
+	if c.AIMinConfidence <= 0 || c.AIMinConfidence > 1 {
+		c.AIMinConfidence = DefaultAIMinConfidence
+	}
+	return c
+}
+
 // ErrMissingSecrets impide montar un webhook que no pueda autenticar a Meta.
 var ErrMissingSecrets = errors.New("whatsapp: faltan el verify token o el app secret")
 
@@ -104,12 +120,7 @@ func NewHandler(
 		return nil, errors.New("whatsapp: el handler necesita el repositorio de negocios")
 	}
 
-	if cfg.AITimeout <= 0 {
-		cfg.AITimeout = DefaultAITimeout
-	}
-	if cfg.AIMinConfidence <= 0 || cfg.AIMinConfidence > 1 {
-		cfg.AIMinConfidence = DefaultAIMinConfidence
-	}
+	cfg = cfg.withAIDefaults()
 
 	return &Handler{
 		verifyToken:     cfg.VerifyToken,
@@ -512,6 +523,13 @@ func (h *Handler) startBooking(ctx context.Context, rc ReplyContext, msg TextMes
  * Sin datos personales: ni el texto del cliente, ni su nombre, ni su teléfono.
  * Lo que se registra es dónde va la conversación, porque para un piloto el dato
  * que importa es en qué paso abandona la gente.
+ *
+ * ai_attempted y ai_used salen del Outcome y no de una constante: mientras la
+ * conversación no podía usar la IA, ai_used=false era cierto por construcción;
+ * desde que existe el fallback de pistas, escribirlo a mano era mentir justo en
+ * el camino nuevo. Se separan porque preguntan cosas distintas —cuánta cuota se
+ * gasta, y cuántas veces sirve de algo—, y ai_result dice por qué cuando no
+ * sirvió. Ver conversation.AITrace.
  */
 func (h *Handler) logBooking(log *slog.Logger, out conversation.Outcome, path string) {
 	if out.GaveUp {
@@ -519,9 +537,14 @@ func (h *Handler) logBooking(log *slog.Logger, out conversation.Outcome, path st
 	}
 
 	entry := log.With(
-		slog.Bool("ai_used", false),
+		slog.Bool("ai_attempted", out.AI.Attempted),
+		slog.Bool("ai_used", out.AI.Used),
 		slog.String("path", path),
 	)
+	// Vacío cuando no se intentó: un campo que no aporta no se escribe.
+	if out.AI.Result != "" {
+		entry = entry.With(slog.String("ai_result", string(out.AI.Result)))
+	}
 	if out.Step != "" {
 		entry = entry.With(slog.String("step", string(out.Step)))
 	}

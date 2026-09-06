@@ -47,10 +47,18 @@ type Service struct {
 	booker Booker
 	store  Store
 	now    func() time.Time
+
+	/*
+	 * hinter es opcional: con nil, la conversación es exactamente la de
+	 * siempre, resuelta solo por los resolvers deterministas. Es lo que produce
+	 * AI_ENABLED=false. Ver hint.go.
+	 */
+	hinter Hinter
 }
 
-func NewService(booker Booker, store Store) *Service {
-	return &Service{booker: booker, store: store, now: time.Now}
+// NewService monta la conversación. hinter puede ser nil.
+func NewService(booker Booker, store Store, hinter Hinter) *Service {
+	return &Service{booker: booker, store: store, now: time.Now, hinter: hinter}
 }
 
 /*
@@ -100,6 +108,10 @@ type Outcome struct {
 
 	// GaveUp: la conversación se rindió y devolvió el camino de siempre.
 	GaveUp bool
+
+	// AI cuenta qué pasó con el intérprete en este turno. Con el cero —que es
+	// lo que produce AI_ENABLED=false— no se intentó nada. Ver hint.go.
+	AI AITrace
 
 	// Appointment es la cita creada por este mensaje, si la hubo.
 	Appointment *booking.Appointment
@@ -220,13 +232,17 @@ func (s *Service) Handle(ctx context.Context, in Input) (Outcome, error) {
 		handled     bool
 		appointment *booking.Appointment
 		stepErr     error
+
+		// El turno es el dueño de lo que pase con el intérprete: se rellena
+		// donde se consulta y sale en el Outcome, sin tocar el estado guardado.
+		trace AITrace
 	)
 
 	switch state.Step {
 	case StepService, StepDay, StepSlot:
 		// Los tres son el mismo problema —qué campos faltan— y los resuelve la
 		// misma función: el mensaje puede traer uno, dos o los tres.
-		reply, handled, stepErr = s.onFields(ctx, in, state, text)
+		reply, handled, stepErr = s.onFields(ctx, in, state, text, &trace)
 	case StepName:
 		reply, handled, stepErr = s.onName(ctx, in, state, text)
 	case StepConfirm:
@@ -244,6 +260,7 @@ func (s *Service) Handle(ctx context.Context, in Input) (Outcome, error) {
 		Handled:     handled,
 		Step:        state.Step,
 		Appointment: appointment,
+		AI:          trace,
 	}
 
 	// Dónde quedó el cliente. Sin estado guardado, la conversación terminó: o

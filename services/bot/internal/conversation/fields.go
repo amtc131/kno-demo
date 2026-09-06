@@ -10,7 +10,7 @@ import "context"
  * queda ninguno, la conversación pasa al nombre o directamente a la
  * confirmación, que sigue siendo la única puerta hacia CreateAppointment.
  */
-func (s *Service) onFields(ctx context.Context, in Input, state State, text string) (string, bool, error) {
+func (s *Service) onFields(ctx context.Context, in Input, state State, text string, trace *AITrace) (string, bool, error) {
 	filled, res, err := s.fill(ctx, in, state, text)
 	if err != nil {
 		return s.giveUpOnError(ctx, in, err)
@@ -30,6 +30,24 @@ func (s *Service) onFields(ctx context.Context, in Input, state State, text stri
 		intent := detectRepair(text, bookableServices(in.Services), s.localNow(in))
 		if intent.changes(state) {
 			return s.onRepair(ctx, in, state, intent)
+		}
+	}
+
+	/*
+	 * Nadie entendió nada: última parada, el intérprete.
+	 *
+	 * Va aquí y en ningún otro sitio, que es lo que garantiza una sola llamada
+	 * por turno: la corrección ya tuvo su oportunidad, y el sí/no y el nombre se
+	 * resuelven en otros pasos que no pasan por aquí. Lo que devuelva se
+	 * revalida contra el catálogo, los días abiertos y los huecos reales; si no
+	 * valida, el turno termina en el retry de siempre. Ver hint.go.
+	 */
+	if s.hinter != nil && hintable(text, res) {
+		if hinted, hintedRes, ok := s.fromHints(ctx, in, state, text, filled, trace); ok {
+			// El turno avanzó, aunque haya sido con ayuda: no es un intento
+			// fallido del cliente.
+			hinted.Attempts = 0
+			return s.render(ctx, in, hinted, hintedRes)
 		}
 	}
 
