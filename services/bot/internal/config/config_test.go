@@ -170,6 +170,101 @@ func TestLoadAIGeminiExigeClave(t *testing.T) {
 	}
 }
 
+/*
+ * El segundo proveedor se elige igual: cambiando AI_INTERPRETER.
+ *
+ * Cada uno lee su propia credencial y su propio modelo, así que tener las dos
+ * claves configuradas a la vez no cambia nada: manda AI_INTERPRETER.
+ */
+func TestLoadAIOpenAIExigeSuPropiaClave(t *testing.T) {
+	t.Setenv("AI_ENABLED", "true")
+	t.Setenv("AI_INTERPRETER", "openai")
+
+	// Tener la de Gemini no vale para OpenAI.
+	t.Setenv("GEMINI_API_KEY", "clave-de-gemini")
+	if _, err := Load(); !errors.Is(err, ErrMissingOpenAIKey) {
+		t.Fatalf("error = %v, se esperaba ErrMissingOpenAIKey", err)
+	}
+
+	t.Setenv("OPENAI_API_KEY", "clave-de-openai")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load devolvió error: %v", err)
+	}
+	if cfg.AI.Provider != "openai" {
+		t.Errorf("Provider = %q", cfg.AI.Provider)
+	}
+	if cfg.AI.APIKey != "clave-de-openai" {
+		t.Error("debería usarse OPENAI_API_KEY, no la de Gemini")
+	}
+	if cfg.AI.Model != ai.DefaultOpenAIModel {
+		t.Errorf("Model = %q, se esperaba %q", cfg.AI.Model, ai.DefaultOpenAIModel)
+	}
+}
+
+// Y al revés: con gemini se usa GEMINI_API_KEY aunque esté la de OpenAI.
+func TestLoadAIGeminiNoUsaLaClaveDeOpenAI(t *testing.T) {
+	t.Setenv("AI_ENABLED", "true")
+	t.Setenv("AI_INTERPRETER", "gemini")
+	t.Setenv("OPENAI_API_KEY", "clave-de-openai")
+
+	if _, err := Load(); !errors.Is(err, ErrMissingAIKey) {
+		t.Fatalf("error = %v, se esperaba ErrMissingAIKey", err)
+	}
+
+	t.Setenv("GEMINI_API_KEY", "clave-de-gemini")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load devolvió error: %v", err)
+	}
+	if cfg.AI.APIKey != "clave-de-gemini" {
+		t.Error("debería usarse GEMINI_API_KEY")
+	}
+	if cfg.AI.Model != ai.DefaultModel {
+		t.Errorf("Model = %q, se esperaba el de Gemini", cfg.AI.Model)
+	}
+}
+
+// OPENAI_MODEL sobrescribe el modelo por defecto de ese proveedor.
+func TestLoadAIOpenAIModeloConfigurable(t *testing.T) {
+	t.Setenv("AI_ENABLED", "true")
+	t.Setenv("AI_INTERPRETER", "openai")
+	t.Setenv("OPENAI_API_KEY", "clave-de-openai")
+	t.Setenv("OPENAI_MODEL", "gpt-5-mini")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load devolvió error: %v", err)
+	}
+	if cfg.AI.Model != "gpt-5-mini" {
+		t.Fatalf("Model = %q", cfg.AI.Model)
+	}
+
+	// AI_MODEL es de Gemini y no se cuela en OpenAI.
+	t.Setenv("AI_MODEL", "gemini-3.5-flash-lite")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load devolvió error: %v", err)
+	}
+	if cfg.AI.Model != "gpt-5-mini" {
+		t.Fatalf("AI_MODEL no debería aplicar a OpenAI: %q", cfg.AI.Model)
+	}
+}
+
+func TestLoadAIOpenAIModeloPorDefectoEsGPT5Nano(t *testing.T) {
+	t.Setenv("AI_ENABLED", "true")
+	t.Setenv("AI_INTERPRETER", "openai")
+	t.Setenv("OPENAI_API_KEY", "clave-de-openai")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load devolvió error: %v", err)
+	}
+	if cfg.AI.Model != "gpt-5-nano" {
+		t.Fatalf("Model = %q, se esperaba gpt-5-nano", cfg.AI.Model)
+	}
+}
+
 // El proveedor mock no necesita clave: sirve para probar el flujo sin costo.
 func TestLoadAIMockNoExigeClave(t *testing.T) {
 	t.Setenv("AI_ENABLED", "true")

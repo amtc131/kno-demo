@@ -201,11 +201,18 @@ func parseLevel(raw string) (slog.Level, error) {
  */
 type AIConfig struct {
 	Enabled bool
-	// Provider elige la implementación: "mock" (reglas locales, sin red) o
-	// "gemini". Es distinta de AI_PROVIDER, que configura el proveedor de
-	// respuestas de la ruta de prueba /api/v1/messages/test.
+	// Provider elige la implementación: "mock" (reglas locales, sin red),
+	// "gemini" u "openai". Es distinta de AI_PROVIDER, que configura el
+	// proveedor de respuestas de la ruta de prueba /api/v1/messages/test.
 	Provider string
-	// APIKey autentica contra el proveedor.
+	/*
+	 * APIKey y Model son los del proveedor elegido, ya resueltos.
+	 *
+	 * Cada uno lee su propia variable —GEMINI_API_KEY y AI_MODEL, o
+	 * OPENAI_API_KEY y OPENAI_MODEL—, para que tener las dos configuradas a la
+	 * vez no obligue a recordar cuál gana. Cambiar de proveedor es cambiar
+	 * AI_INTERPRETER y nada más.
+	 */
 	APIKey string
 	// MaxRequestsPerMinute limita las llamadas reales al modelo. En memoria y
 	// por instancia: ver ai.RateLimited.
@@ -226,6 +233,11 @@ type AIConfig struct {
 var ErrMissingAIKey = errors.New(
 	"AI_ENABLED=true con AI_INTERPRETER=gemini exige GEMINI_API_KEY")
 
+// ErrMissingOpenAIKey es lo mismo para el otro proveedor. Son errores distintos
+// para que el mensaje diga qué variable falta.
+var ErrMissingOpenAIKey = errors.New(
+	"AI_ENABLED=true con AI_INTERPRETER=openai exige OPENAI_API_KEY")
+
 // ErrUnknownAIProvider evita arrancar con un proveedor mal escrito.
 var ErrUnknownAIProvider = errors.New("AI_INTERPRETER desconocido")
 
@@ -235,10 +247,19 @@ func loadAI() (AIConfig, error) {
 	cfg := AIConfig{
 		Enabled:  env("AI_ENABLED", "false") == "true",
 		Provider: env("AI_INTERPRETER", "mock"),
-		APIKey:   os.Getenv("GEMINI_API_KEY"),
-		Model:    env("AI_MODEL", ai.DefaultModel),
 		// Vacío = el nivel por defecto del cliente; "none" no manda el campo.
 		ThinkingLevel: os.Getenv("AI_THINKING_LEVEL"),
+	}
+
+	// La credencial y el modelo son los del proveedor elegido. "mock" no usa
+	// ninguno de los dos, y toma los de Gemini por no dejar el campo vacío.
+	switch cfg.Provider {
+	case "openai":
+		cfg.APIKey = os.Getenv("OPENAI_API_KEY")
+		cfg.Model = env("OPENAI_MODEL", ai.DefaultOpenAIModel)
+	default:
+		cfg.APIKey = os.Getenv("GEMINI_API_KEY")
+		cfg.Model = env("AI_MODEL", ai.DefaultModel)
 	}
 
 	timeout, err := time.ParseDuration(env("AI_TIMEOUT", "5s"))
@@ -279,6 +300,10 @@ func loadAI() (AIConfig, error) {
 	case "gemini":
 		if cfg.APIKey == "" {
 			return AIConfig{}, ErrMissingAIKey
+		}
+	case "openai":
+		if cfg.APIKey == "" {
+			return AIConfig{}, ErrMissingOpenAIKey
 		}
 	default:
 		return AIConfig{}, fmt.Errorf("%w: %q", ErrUnknownAIProvider, cfg.Provider)

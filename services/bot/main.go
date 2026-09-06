@@ -288,6 +288,21 @@ func newInterpreter(cfg config.AIConfig) (ai.Interpreter, error) {
 			Timeout:       cfg.Timeout,
 			ThinkingLevel: cfg.ThinkingLevel,
 		})
+	case "openai":
+		/*
+		 * El proveedor se elige aquí y solo aquí: los decoradores de abajo, el
+		 * handler y la conversación hablan con la interfaz Interpreter y no
+		 * saben cuál hay detrás.
+		 *
+		 * AI_THINKING_LEVEL vale para los dos: en OpenAI es el esfuerzo de
+		 * razonamiento y significa lo mismo, incluido "none" para no mandarlo.
+		 */
+		interpreter, err = ai.NewOpenAIInterpreter(ai.OpenAIConfig{
+			APIKey:          cfg.APIKey,
+			Model:           cfg.Model,
+			Timeout:         cfg.Timeout,
+			ReasoningEffort: cfg.ThinkingLevel,
+		})
 	default:
 		return nil, errors.New("AI_INTERPRETER desconocido: " + cfg.Provider)
 	}
