@@ -13,3 +13,10 @@ go.work.sum
 # reproducible que se decida versionar quedan fuera. Si alguna vez hace falta
 # commitear uno a propósito, `git add -f` lo permite.
 /kno_*_benchmark.*
+
+# Binarios de las utilidades de services/*/cmd: los deja ahí `go build ./...`
+# y se regeneran con el mismo comando, así que no son fuente de nada.
+#
+# El patrón se limita a los ejecutables de Windows dentro de cmd/: el código de
+# esas utilidades sí se versiona, y nada fuera de esa carpeta queda cubierto.
+services/*/cmd/*/*.exe
