@@ -7,9 +7,15 @@
  *
  *	GEMINI_API_KEY=... go run ./cmd/ai-test "quiero quedar fresh, qué manejan?"
  *	GEMINI_API_KEY=... go run ./cmd/ai-test -probe "hola"
+ *	AI_INTERPRETER=openai OPENAI_API_KEY=... go run ./cmd/ai-test "arreglarme la barba mañana"
  *
- * La clave sale del entorno y no se imprime nunca; tampoco el prompt, la
- * petición ni la respuesta cruda del modelo.
+ * El proveedor se elige con AI_INTERPRETER, con las mismas variables que el bot:
+ * GEMINI_API_KEY/AI_MODEL o OPENAI_API_KEY/OPENAI_MODEL. Sin la variable, Gemini,
+ * que es como funcionaba esta utilidad desde siempre.
+ *
+ * Lo que NO se imprime nunca: la clave, las cabeceras, el prompt, la petición,
+ * la respuesta cruda del modelo ni el texto de sus pistas. De las pistas solo se
+ * dice si vinieron o no, que es lo que hace falta para diagnosticar.
  */
 package main
 
@@ -49,18 +55,28 @@ func run(args []string) error {
 	flags := flag.NewFlagSet("ai-test", flag.ContinueOnError)
 	probe := flags.Bool("probe", false,
 		"prueba la petición por capas (A: solo contents … F: la de producción) para aislar qué campo falla")
+	benchmark := flags.Bool("benchmark", false,
+		"clasifica el corpus versionado y resume calidad, estabilidad y latencia del proveedor actual")
+	benchmarkRuns := flags.Int("benchmark-runs", 1,
+		"cuántas veces se pasa el corpus; más de una sirve para ver si el proveedor es estable")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 
 	frases := flags.Args()
-	if len(frases) == 0 {
-		return fmt.Errorf(`uso: ai-test [-probe] "frase" ["otra frase" ...]`)
-	}
 
-	apiKey := os.Getenv("GEMINI_API_KEY")
-	if apiKey == "" {
-		return fmt.Errorf("falta GEMINI_API_KEY en el entorno")
+	switch {
+	case *probe && *benchmark:
+		return fmt.Errorf("-probe y -benchmark son dos diagnósticos distintos: se usan por separado")
+	case *benchmark && len(frases) > 0:
+		// El corpus es el corpus: aceptar frases sueltas aquí daría medidas que
+		// no se pueden comparar con otra ejecución.
+		return fmt.Errorf("-benchmark usa el corpus versionado y no admite frases sueltas")
+	case *benchmark && *benchmarkRuns < 1:
+		return fmt.Errorf("-benchmark-runs debe ser al menos 1, es %d", *benchmarkRuns)
+	case !*benchmark && len(frases) == 0:
+		return fmt.Errorf(`uso: ai-test [-probe] "frase" ["otra frase" ...]` + "\n" +
+			`       ai-test -benchmark [-benchmark-runs=N]`)
 	}
 
 	timeout, err := time.ParseDuration(env("AI_TIMEOUT", defaultTimeout))
@@ -73,29 +89,38 @@ func run(args []string) error {
 		return fmt.Errorf("AI_MIN_CONFIDENCE inválido: %w", err)
 	}
 
-	model := env("AI_MODEL", ai.DefaultModel)
-	thinking := env("AI_THINKING_LEVEL", "")
-
-	interpreter, err := ai.NewGeminiInterpreter(ai.GeminiConfig{
-		APIKey:        apiKey,
-		Model:         model,
-		Timeout:       timeout,
-		ThinkingLevel: thinking,
-	})
+	elegido, err := chooseInterpreter(timeout)
 	if err != nil {
 		return err
 	}
 
-	// Qué timeout se está usando y de dónde sale: sin esto, un corte a los diez
-	// segundos parece del proveedor cuando es de esta utilidad.
-	features := ai.DefaultFeatures()
-	fmt.Printf("model=%s timeout=%s (AI_TIMEOUT) thinking_level=%q\n",
-		model, timeout, features.ThinkingLevel)
+	/*
+	 * El probe recorre las capas de la petición de Gemini —systemInstruction,
+	 * responseMimeType, responseSchema, thinkingLevel—, que son de esa API. Con
+	 * otro proveedor se dice, en vez de fingir un diagnóstico que no existe.
+	 */
+	if *probe && elegido.gemini == nil {
+		return fmt.Errorf("-probe solo está disponible con AI_INTERPRETER=gemini, no con %q",
+			elegido.interpreter.Name())
+	}
+
+	// Qué proveedor, qué modelo y qué timeout se están usando: sin esto, un
+	// corte a los diez segundos parece del proveedor cuando es de esta utilidad.
+	fmt.Printf("interpreter=%s model=%s timeout=%s (AI_TIMEOUT) reasoning=%q\n",
+		elegido.interpreter.Name(), ai.ModelOf(elegido.interpreter), timeout, elegido.reasoning)
 	fmt.Println()
 
 	// Mismo reintento que producción, para que attempts y las latencias sean
 	// comparables. Sin el límite por minuto: esto es una herramienta, no el bot.
-	clasificador := ai.NewRetrying(interpreter, ai.DefaultRetryBackoff)
+	clasificador := ai.NewRetrying(elegido.interpreter, ai.DefaultRetryBackoff)
+
+	if *benchmark {
+		// Un solo proveedor por ejecución, el de AI_INTERPRETER: comparar es
+		// correr esto dos veces y poner los dos resúmenes al lado.
+		acc := runBenchmark(clasificador, *benchmarkRuns, minConfidence, timeout)
+		acc.imprime()
+		return nil
+	}
 
 	var acc resumen
 
@@ -104,7 +129,7 @@ func run(args []string) error {
 			fmt.Println()
 		}
 		if *probe {
-			runProbe(interpreter, text, timeout)
+			runProbe(elegido.gemini, text, timeout)
 			continue
 		}
 		classify(clasificador, text, minConfidence, timeout, &acc)
@@ -115,6 +140,90 @@ func run(args []string) error {
 	}
 
 	return nil
+}
+
+/*
+ * elección es el intérprete que se va a usar y lo que hace falta saber de él.
+ *
+ * gemini solo está relleno cuando el proveedor es Gemini: el probe necesita el
+ * tipo concreto porque recorre capas de esa API. El resto de la utilidad habla
+ * con la interfaz, igual que el bot.
+ */
+type elección struct {
+	interpreter ai.Interpreter
+	gemini      *ai.GeminiInterpreter
+
+	// reasoning es el nivel de razonamiento efectivo, para poder leerlo en la
+	// cabecera junto a la latencia que produce.
+	reasoning string
+}
+
+/*
+ * chooseInterpreter construye el intérprete que diga AI_INTERPRETER.
+ *
+ * Mismas variables que el bot, para que lo que se mide aquí sea lo que va a
+ * pasar allí. El modelo no se resuelve en esta función: se le pasa lo que haya
+ * en el entorno —vacío incluido— y el constructor aplica su propio valor por
+ * defecto, que así no queda escrito en dos sitios.
+ *
+ * Sin AI_INTERPRETER se usa Gemini y no "mock": esta utilidad existe para hablar
+ * con la API real, y es como funcionaba antes de que hubiera un segundo
+ * proveedor.
+ */
+func chooseInterpreter(timeout time.Duration) (elección, error) {
+	// Nivel de razonamiento: la misma variable para los dos proveedores, igual
+	// que en main.go.
+	thinking := os.Getenv("AI_THINKING_LEVEL")
+
+	switch provider := env("AI_INTERPRETER", "gemini"); provider {
+	case "gemini":
+		apiKey := os.Getenv("GEMINI_API_KEY")
+		if apiKey == "" {
+			return elección{}, fmt.Errorf("falta GEMINI_API_KEY en el entorno")
+		}
+
+		interpreter, err := ai.NewGeminiInterpreter(ai.GeminiConfig{
+			APIKey:        apiKey,
+			Model:         os.Getenv("AI_MODEL"),
+			Timeout:       timeout,
+			ThinkingLevel: thinking,
+		})
+		if err != nil {
+			return elección{}, err
+		}
+
+		reasoning := ai.DefaultThinkingLevel
+		if thinking != "" {
+			reasoning = thinking
+		}
+		return elección{interpreter: interpreter, gemini: interpreter, reasoning: reasoning}, nil
+
+	case "openai":
+		apiKey := os.Getenv("OPENAI_API_KEY")
+		if apiKey == "" {
+			return elección{}, fmt.Errorf("falta OPENAI_API_KEY en el entorno")
+		}
+
+		interpreter, err := ai.NewOpenAIInterpreter(ai.OpenAIConfig{
+			APIKey:          apiKey,
+			Model:           os.Getenv("OPENAI_MODEL"),
+			Timeout:         timeout,
+			ReasoningEffort: thinking,
+		})
+		if err != nil {
+			return elección{}, err
+		}
+
+		reasoning := ai.DefaultReasoningEffort
+		if thinking != "" {
+			reasoning = thinking
+		}
+		return elección{interpreter: interpreter, reasoning: reasoning}, nil
+
+	default:
+		return elección{}, fmt.Errorf(
+			"AI_INTERPRETER desconocido: %q (se admiten gemini y openai)", provider)
+	}
 }
 
 /*
@@ -365,14 +474,22 @@ func classify(interpreter ai.Interpreter, text string, minConfidence float64, ti
 	// intención tiene que ser accionable y la confianza superar el umbral.
 	usable := got.Intent != ai.IntentUnknown && got.Confidence >= minConfidence
 
+	/*
+	 * De las pistas solo se dice si vinieron.
+	 *
+	 * Su contenido es texto generado por el modelo a partir del mensaje de un
+	 * cliente, y para diagnosticar basta con saber si el modelo aportó algo: lo
+	 * que valga esa pista lo decide después fill contra el catálogo real, no
+	 * quien lee esta salida.
+	 */
 	fmt.Printf("intent=%s\n", got.Intent)
-	fmt.Printf("service_hint=%q\n", got.ServiceHint)
-	fmt.Printf("day_hint=%q\n", got.DayHint)
+	fmt.Printf("service_hint_present=%t\n", strings.TrimSpace(got.ServiceHint) != "")
+	fmt.Printf("day_hint_present=%t\n", strings.TrimSpace(got.DayHint) != "")
 	fmt.Printf("confidence=%.2f\n", got.Confidence)
 	fmt.Printf("latency_ms=%d\n", latency.Milliseconds())
 	fmt.Printf("attempts=%d\n", atLeastOne(got.Attempts))
 	fmt.Printf("usable_by_go=%t\n", usable)
-	fmt.Printf("tokens_in=%d tokens_out=%d tokens_total=%d\n",
+	fmt.Printf("input_tokens=%d output_tokens=%d total_tokens=%d\n",
 		got.Usage.InputTokens, got.Usage.OutputTokens, got.Usage.TotalTokens)
 }
 

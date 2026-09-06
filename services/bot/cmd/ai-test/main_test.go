@@ -279,6 +279,338 @@ func TestTimeoutSource(t *testing.T) {
 	}
 }
 
+// --- selección de proveedor --------------------------------------------------
+
+/*
+ * limpiaEntorno deja las variables del intérprete en blanco.
+ *
+ * Sin esto, una clave de verdad en el entorno de quien ejecuta los tests haría
+ * pasar —o fallar— casos que no tienen nada que ver.
+ */
+func limpiaEntorno(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"AI_INTERPRETER", "GEMINI_API_KEY", "OPENAI_API_KEY",
+		"AI_MODEL", "OPENAI_MODEL", "AI_THINKING_LEVEL",
+	} {
+		t.Setenv(key, "")
+	}
+}
+
+/*
+ * Cada proveedor se elige con AI_INTERPRETER y lee su propia credencial.
+ *
+ * Es la misma convención que el bot: si aquí se resolviera distinto, lo que se
+ * mide con esta utilidad no sería lo que va a pasar en producción.
+ */
+func TestChooseInterpreterEligeElProveedor(t *testing.T) {
+	cases := []struct {
+		nombre    string
+		provider  string
+		env       map[string]string
+		wantName  string
+		wantModel string
+		// wantProbe: el proveedor admite el diagnóstico por capas.
+		wantProbe bool
+	}{
+		{
+			nombre:    "sin AI_INTERPRETER sigue siendo gemini",
+			env:       map[string]string{"GEMINI_API_KEY": "clave-gemini"},
+			wantName:  "gemini",
+			wantModel: ai.DefaultModel,
+			wantProbe: true,
+		},
+		{
+			nombre:    "gemini explícito",
+			provider:  "gemini",
+			env:       map[string]string{"GEMINI_API_KEY": "clave-gemini"},
+			wantName:  "gemini",
+			wantModel: ai.DefaultModel,
+			wantProbe: true,
+		},
+		{
+			nombre:    "gemini con modelo configurado",
+			provider:  "gemini",
+			env:       map[string]string{"GEMINI_API_KEY": "clave-gemini", "AI_MODEL": "gemini-otro"},
+			wantName:  "gemini",
+			wantModel: "gemini-otro",
+			wantProbe: true,
+		},
+		{
+			nombre:    "openai",
+			provider:  "openai",
+			env:       map[string]string{"OPENAI_API_KEY": "clave-openai"},
+			wantName:  "openai",
+			wantModel: ai.DefaultOpenAIModel,
+		},
+		{
+			nombre:    "openai con modelo configurado",
+			provider:  "openai",
+			env:       map[string]string{"OPENAI_API_KEY": "clave-openai", "OPENAI_MODEL": "gpt-5-mini"},
+			wantName:  "openai",
+			wantModel: "gpt-5-mini",
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.nombre, func(t *testing.T) {
+			limpiaEntorno(t)
+			if c.provider != "" {
+				t.Setenv("AI_INTERPRETER", c.provider)
+			}
+			for k, v := range c.env {
+				t.Setenv(k, v)
+			}
+
+			elegido, err := chooseInterpreter(10 * time.Second)
+			if err != nil {
+				t.Fatalf("chooseInterpreter: %v", err)
+			}
+			if got := elegido.interpreter.Name(); got != c.wantName {
+				t.Errorf("interpreter = %q, se esperaba %q", got, c.wantName)
+			}
+			if got := ai.ModelOf(elegido.interpreter); got != c.wantModel {
+				t.Errorf("model = %q, se esperaba %q", got, c.wantModel)
+			}
+			if (elegido.gemini != nil) != c.wantProbe {
+				t.Errorf("disponibilidad del probe = %v, se esperaba %v",
+					elegido.gemini != nil, c.wantProbe)
+			}
+		})
+	}
+}
+
+// Cada proveedor exige su credencial, y la del otro no sirve.
+func TestChooseInterpreterExigeLaCredencialDeSuProveedor(t *testing.T) {
+	t.Run("openai sin su clave", func(t *testing.T) {
+		limpiaEntorno(t)
+		t.Setenv("AI_INTERPRETER", "openai")
+		t.Setenv("GEMINI_API_KEY", "clave-gemini") // la del otro no vale
+
+		_, err := chooseInterpreter(time.Second)
+		if err == nil {
+			t.Fatal("debería fallar sin OPENAI_API_KEY")
+		}
+		if !strings.Contains(err.Error(), "OPENAI_API_KEY") {
+			t.Errorf("el error debería nombrar la variable que falta: %v", err)
+		}
+	})
+
+	t.Run("gemini sin su clave", func(t *testing.T) {
+		limpiaEntorno(t)
+		t.Setenv("AI_INTERPRETER", "gemini")
+		t.Setenv("OPENAI_API_KEY", "clave-openai")
+
+		_, err := chooseInterpreter(time.Second)
+		if err == nil {
+			t.Fatal("debería fallar sin GEMINI_API_KEY")
+		}
+		if !strings.Contains(err.Error(), "GEMINI_API_KEY") {
+			t.Errorf("el error debería nombrar la variable que falta: %v", err)
+		}
+	})
+}
+
+func TestChooseInterpreterRechazaProveedorDesconocido(t *testing.T) {
+	limpiaEntorno(t)
+	t.Setenv("AI_INTERPRETER", "chatgpt")
+	t.Setenv("OPENAI_API_KEY", "clave-openai")
+
+	if _, err := chooseInterpreter(time.Second); err == nil {
+		t.Fatal("un proveedor desconocido no debería construirse")
+	}
+}
+
+// El error de credencial no puede incluir la credencial que sí está puesta.
+func TestChooseInterpreterNoFiltraLaClaveEnElError(t *testing.T) {
+	const clave = "sk-de-prueba-AAAABBBBCCCCDDDDEEEEFFFF"
+
+	limpiaEntorno(t)
+	t.Setenv("AI_INTERPRETER", "gemini")
+	t.Setenv("OPENAI_API_KEY", clave)
+
+	_, err := chooseInterpreter(time.Second)
+	if err == nil {
+		t.Fatal("debería fallar")
+	}
+	if strings.Contains(err.Error(), clave) {
+		t.Fatalf("el error filtró la credencial: %v", err)
+	}
+}
+
+// --- sanitización de la salida ----------------------------------------------
+
+/*
+ * capturaSalida ejecuta algo y devuelve lo que imprimió por stdout.
+ *
+ * Se lee en paralelo, y no después: el buffer de un pipe es pequeño —en Windows,
+ * unos pocos KB— y una salida larga como la del benchmark lo llena y deja a
+ * quien escribe bloqueado esperando un lector que todavía no ha empezado.
+ */
+func capturaSalida(t *testing.T, fn func()) string {
+	t.Helper()
+
+	original := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	os.Stdout = w
+
+	leido := make(chan string, 1)
+	go func() {
+		salida, _ := io.ReadAll(r)
+		leido <- string(salida)
+	}()
+
+	fn()
+
+	w.Close()
+	os.Stdout = original
+
+	return <-leido
+}
+
+/*
+ * La salida de una clasificación no filtra nada del modelo ni del cliente.
+ *
+ * Se prueba con los dos proveedores contra un servidor local, porque el camino
+ * de impresión es el mismo y tiene que serlo: si mañana uno imprimiera de más,
+ * este test lo dice.
+ */
+func TestClassifyNoImprimeNadaSensible(t *testing.T) {
+	// La respuesta trae pistas con contenido que no debe verse.
+	const (
+		servicio = "corte moderno con barba de lujo"
+		dia      = "manana"
+		clave    = "sk-de-prueba-AAAABBBBCCCCDDDDEEEEFFFF"
+		frase    = "Quiero arreglarme la barba mañana"
+	)
+	payload := `{"intent":"booking","service_hint":"` + servicio +
+		`","day_hint":"` + dia + `","confidence":0.91}`
+
+	proveedores := map[string]func(baseURL string) (ai.Interpreter, error){
+		"gemini": func(baseURL string) (ai.Interpreter, error) {
+			return ai.NewGeminiInterpreter(ai.GeminiConfig{
+				APIKey: clave, Timeout: 2 * time.Second, BaseURL: baseURL,
+			})
+		},
+		"openai": func(baseURL string) (ai.Interpreter, error) {
+			return ai.NewOpenAIInterpreter(ai.OpenAIConfig{
+				APIKey: clave, Timeout: 2 * time.Second, BaseURL: baseURL,
+			})
+		},
+	}
+
+	cuerpos := map[string]string{
+		"gemini": respuesta(payload, "STOP"),
+		"openai": `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":` +
+			quote(payload) + `}]}],"usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120}}`,
+	}
+
+	for nombre, construye := range proveedores {
+		t.Run(nombre, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				io.WriteString(w, cuerpos[nombre])
+			}))
+			t.Cleanup(srv.Close)
+
+			interpreter, err := construye(srv.URL)
+			if err != nil {
+				t.Fatalf("construyendo %s: %v", nombre, err)
+			}
+
+			var acc resumen
+			salida := capturaSalida(t, func() {
+				classify(interpreter, frase, 0.75, 2*time.Second, &acc)
+			})
+
+			// Lo que tiene que estar.
+			for _, campo := range []string{
+				"intent=booking", "service_hint_present=true", "day_hint_present=true",
+				"confidence=0.91", "latency_ms=", "attempts=", "usable_by_go=true",
+				"input_tokens=100", "output_tokens=20", "total_tokens=120",
+			} {
+				if !strings.Contains(salida, campo) {
+					t.Errorf("falta %q en la salida:\n%s", campo, salida)
+				}
+			}
+
+			// Lo que no puede estar: el texto de las pistas, la credencial y el
+			// mensaje del cliente.
+			for _, prohibido := range []string{
+				servicio, "barba de lujo", clave, "sk-de-prueba", frase, "arreglarme",
+			} {
+				if strings.Contains(salida, prohibido) {
+					t.Fatalf("la salida filtró %q:\n%s", prohibido, salida)
+				}
+			}
+		})
+	}
+}
+
+/*
+ * Una pista vacía se distingue de una con contenido, que es justo para lo que
+ * sirve el campo.
+ */
+func TestClassifyDistinguePistaPresenteDeAusente(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, respuesta(
+			`{"intent":"services","service_hint":"","day_hint":"","confidence":0.9}`, "STOP"))
+	}))
+	t.Cleanup(srv.Close)
+
+	interpreter, err := ai.NewGeminiInterpreter(ai.GeminiConfig{
+		APIKey: "AIzaSyFAKEKEYFAKEKEYFAKEKEYFAKEKEY1234", Timeout: 2 * time.Second, BaseURL: srv.URL,
+	})
+	if err != nil {
+		t.Fatalf("NewGeminiInterpreter: %v", err)
+	}
+
+	var acc resumen
+	salida := capturaSalida(t, func() {
+		classify(interpreter, "qué manejan", 0.75, 2*time.Second, &acc)
+	})
+
+	if !strings.Contains(salida, "service_hint_present=false") ||
+		!strings.Contains(salida, "day_hint_present=false") {
+		t.Fatalf("sin pistas debería decirlo:\n%s", salida)
+	}
+}
+
+// El error del proveedor tampoco arrastra la credencial hasta la salida.
+func TestClassifyErrorNoFiltraLaClave(t *testing.T) {
+	const clave = "sk-de-prueba-AAAABBBBCCCCDDDDEEEEFFFF"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		io.WriteString(w, `{"error":{"message":"Incorrect API key provided: `+clave+`"}}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	interpreter, err := ai.NewOpenAIInterpreter(ai.OpenAIConfig{
+		APIKey: clave, Timeout: 2 * time.Second, BaseURL: srv.URL,
+	})
+	if err != nil {
+		t.Fatalf("NewOpenAIInterpreter: %v", err)
+	}
+
+	var acc resumen
+	salida := capturaSalida(t, func() {
+		classify(interpreter, "algo", 0.75, 2*time.Second, &acc)
+	})
+
+	if !strings.Contains(salida, "status=401") {
+		t.Errorf("debería informar del código:\n%s", salida)
+	}
+	if strings.Contains(salida, clave) {
+		t.Fatalf("la salida filtró la credencial:\n%s", salida)
+	}
+	if !strings.Contains(salida, "[oculto]") {
+		t.Errorf("la credencial debería salir sustituida:\n%s", salida)
+	}
+}
+
 // lineaDe devuelve la línea de salida de una capa concreta.
 func lineaDe(t *testing.T, salida, capa string) string {
 	t.Helper()
