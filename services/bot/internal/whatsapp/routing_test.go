@@ -49,10 +49,29 @@ func routingBusinesses() *business.MemoryRepository {
 	)
 }
 
-// esHorario reconoce una respuesta del intent hours.
+/*
+ * esHorario reconoce una respuesta del intent hours.
+ *
+ * La comparación es **sin distinguir mayúsculas**, y no por gusto: la respuesta
+ * de "¿están abiertos?" con el negocio abierto es "Sí, estamos abiertos ahora 💈
+ * Cerramos a las 5:00 PM", donde la única marca va detrás del emoji y por tanto
+ * en mayúscula. Buscándola en minúscula, ese caso no se reconocía y el test
+ * pasaba o fallaba según la hora real a la que se ejecutara.
+ *
+ * "estamos abiertos" está en la lista por lo mismo: es la marca de esa rama, y
+ * apoyarse solo en el "Cerramos" que la acompaña ataría el helper a la redacción
+ * exacta de hoy.
+ */
 func esHorario(reply string) bool {
-	return strings.Contains(reply, "abrimos") || strings.Contains(reply, "cerramos") ||
-		strings.Contains(reply, "estamos cerrados") || strings.Contains(reply, "Nuestro horario")
+	texto := strings.ToLower(reply)
+	for _, marca := range []string{
+		"abrimos", "cerramos", "estamos abiertos", "estamos cerrados", "nuestro horario",
+	} {
+		if strings.Contains(texto, marca) {
+			return true
+		}
+	}
+	return false
 }
 
 // esReserva reconoce que se abrió la conversación de reserva.
@@ -62,6 +81,85 @@ func esReserva(reply string) bool {
 		strings.Contains(reply, "Horarios libres") ||
 		strings.Contains(reply, "Confirmo tu cita") ||
 		strings.Contains(reply, "¿Cuál de estos")
+}
+
+/*
+ * El helper tiene que reconocer las cuatro respuestas reales de horario.
+ *
+ * No se escriben a mano: se piden a openNowAnswer con horas fijas, que es la
+ * función que las compone en producción. Así el test no depende de si el negocio
+ * está abierto ahora mismo —el fallo que motivó este arreglo— y si algún día
+ * cambia la redacción, esto se entera.
+ *
+ * yinBarberHours abre de lunes a viernes de 8:00 a 5:00 PM y cierra el fin de
+ * semana. 2026-09-07 es lunes; 2026-09-13, domingo.
+ */
+func TestEsHorarioReconoceLasRespuestasReales(t *testing.T) {
+	week := yinBarberHours()
+
+	cases := []struct {
+		name  string
+		reply string
+		// marca es la forma exacta que tiene que aparecer: fija que el caso
+		// prueba lo que dice probar, y no otra rama.
+		marca string
+	}{
+		{
+			name:  "negocio abierto: Cerramos en mayúscula",
+			reply: openNowAnswer(week, mondayAt(t, 10, 0)),
+			marca: "Cerramos a las",
+		},
+		{
+			name:  "ya cerró: cerramos en minúscula",
+			reply: openNowAnswer(week, mondayAt(t, 18, 0)),
+			marca: "cerramos a las",
+		},
+		{
+			name:  "todavía no abre: abrimos en minúscula",
+			reply: openNowAnswer(week, mondayAt(t, 7, 0)),
+			marca: "abrimos a las",
+		},
+		{
+			name:  "negocio cerrado hoy",
+			reply: openNowAnswer(week, localTime(t, 2026, time.September, 13, 12, 0)),
+			marca: "estamos cerrados",
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if !strings.Contains(c.reply, c.marca) {
+				t.Fatalf("la respuesta cambió y ya no contiene %q: %q", c.marca, c.reply)
+			}
+			if !esHorario(c.reply) {
+				t.Fatalf("debería reconocerse como horario: %q", c.reply)
+			}
+		})
+	}
+}
+
+/*
+ * Y no puede reconocer lo que no es horario: el helper se usa también en
+ * negativo, para exigir que un mensaje abriera la reserva.
+ */
+func TestEsHorarioNoReconoceOtrasRespuestas(t *testing.T) {
+	biz := business.Business{ID: testBusinessID, BookingURL: "https://ejemplo.test/reservas"}
+
+	cases := map[string]string{
+		"saludo por defecto": defaultReply,
+		"enlace externo":     bookingAnswer(biz),
+		"pregunta de día":    "¿Qué día te viene bien?\n\n1. lunes 7 de septiembre",
+		"horas libres":       "Horarios libres el lunes 7 de septiembre:\n\n1. 09:00",
+		"confirmación":       "Confirmo tu cita:\n\n• Corte moderno\n• lunes 7 de septiembre a las 09:00",
+	}
+
+	for name, reply := range cases {
+		t.Run(name, func(t *testing.T) {
+			if esHorario(reply) {
+				t.Fatalf("no es una respuesta de horario: %q", reply)
+			}
+		})
+	}
 }
 
 /*
@@ -118,6 +216,11 @@ func TestRoutingFrasesDeReservaClasicas(t *testing.T) {
  *
  * Es la mitad que protege el arreglo de haberse pasado de largo. "mañana", un
  * día de la semana o una hora no convierten una pregunta en una reserva.
+ *
+ * "siguen abiertos?" se responde distinto según la hora a la que corra el test
+ * —abierto, aún sin abrir o ya cerrado—, pero las tres son respuestas de
+ * horario. Lo que se afirma aquí es eso, no cuál de las tres toca hoy:
+ * TestEsHorarioReconoceLasRespuestasReales cubre las tres con horas fijas.
  */
 func TestRoutingPreguntasDeHorarioSiguenSiendoHorario(t *testing.T) {
 	cases := []string{
