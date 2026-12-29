@@ -226,9 +226,9 @@ export const yinBarber: BusinessConfig = {
   category: 'Barbería y peluquería',
 
   /** Teléfono real, en formato internacional para wa.me y tel:. */
-  phone: '5215541755928',
-  phoneDisplay: '+52 55 4175 5928',
-  whatsapp: '5215541755928',
+  phone: '5215500000000',
+  phoneDisplay: '+52 55 0000 0000',
+  whatsapp: '5215500000000',
   whatsappMessage: 'Hola, quiero agendar una cita en Yin Barber.',
 
   location: {
