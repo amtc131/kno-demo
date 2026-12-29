@@ -25,4 +25,4 @@ archivo por negocio). Los componentes son los mismos para todos.
   No renombrarlos sin motivo.
 - **No mover el frontend a `apps/web`** sin cambiar antes el Root Directory en el dashboard
   de Vercel: no hay `vercel.json` y el deploy depende de esa configuración.
-- Paleta, sistema visual y qué contenido se edita dónde: `README.md`, bajo demanda.
+- Paleta, sistema visual y qué contenido se edita dónde: `docs/guia-tecnica.md`, bajo demanda.
