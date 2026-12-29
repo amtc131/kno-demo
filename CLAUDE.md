@@ -52,7 +52,7 @@ documentación de abajo. Ampliar la búsqueda **solo si** sigue faltando informa
 
 No abrir por defecto; son largos.
 
-- `README.md` → sistema visual, paleta, qué se edita dónde, runbook. Al tocar estilos o textos.
+- `docs/guia-tecnica.md` → sistema visual, paleta, qué se edita dónde, runbook. Al tocar estilos o textos.
 - `ROADMAP.md` → alcance por versión y la regla de no adelantarse a tecnología. Antes de
   proponer funcionalidad nueva o cambios de arquitectura.
 - `docs/booking.md` → motor de citas: disponibilidad, doble reserva, pendientes.
