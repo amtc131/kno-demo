@@ -7,8 +7,8 @@ const identity: BusinessIdentity = {
   name: 'Yin Barber',
   legalName: 'Yin Barber Barbería y Peluquería',
   category: 'Barbería y peluquería',
-  phone: '5215541755928',
-  whatsapp: '5215541755928',
+  phone: '52 55 0000 0000',
+  whatsapp: '52 55 0000 0000',
   active: true,
 }
 
