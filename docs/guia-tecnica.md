@@ -584,9 +584,6 @@ tokens. El texto generado nunca se imprime.
 | `AI_MIN_CONFIDENCE` | `0.75` | Umbral por debajo del cual se ignora |
 | `AI_MAX_REQUESTS_PER_MINUTE` | `20` | Techo de llamadas al modelo, por instancia |
 
-> `docker-compose.yml` todavía no pasa `OPENAI_API_KEY` ni `OPENAI_MODEL` al bot. Con Docker,
-> hay que añadirlas ahí antes de usar `AI_INTERPRETER=openai`.
-
 `AI_INTERPRETER` es distinta de `AI_PROVIDER`, que sigue configurando el
 proveedor de la ruta de prueba `/api/v1/messages/test`.
 
