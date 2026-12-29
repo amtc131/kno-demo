@@ -198,7 +198,7 @@ CREATE INDEX IF NOT EXISTS customers_business_name_idx
 INSERT INTO businesses (id, slug, name, legal_name, category, phone, whatsapp)
 VALUES
     ('yin-barber', 'yin-barber', 'Yin Barber', 'Yin Barber Barbería y Peluquería',
-     'Barbería y peluquería', '5215541755928', '5215541755928'),
+     'Barbería y peluquería', '52 55 0000 0000', '52 55 0000 0000'),
     ('salon-maria', 'salon-maria', 'Salón María', 'Salón María — Estética y Belleza',
      'Salón de belleza', '5215500000000', '5215500000000')
 ON CONFLICT (id) DO NOTHING;
