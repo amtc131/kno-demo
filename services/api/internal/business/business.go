@@ -77,8 +77,8 @@ func Seed() []Business {
 			Name:      "Yin Barber",
 			LegalName: "Yin Barber Barbería y Peluquería",
 			Category:  "Barbería y peluquería",
-			Phone:     "5215541755928",
-			WhatsApp:  "5215541755928",
+			Phone:     "52 55 0000 0000",
+			WhatsApp:  "52 55 0000 0000",
 			Active:    true,
 		},
 		{
